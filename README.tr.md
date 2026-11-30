@@ -9,7 +9,7 @@
 SMPP test istemcisi, 10.000 TPS'lik yük üreticisi ve sahte SMSC tek araçta.<br>
 Platformunun **iki ucunu birden** oynar ve performans raporunu senin yerine yazar.
 
-[English](README.md) · [Sunucu kurulum rehberi (EN)](docs/server-setup.md) · [Değişiklikler](CHANGELOG.md)
+[Web sitesi (EN)](https://peritotr.github.io/smpp-tester/) · [English](README.md) · [Sunucu kurulum rehberi (EN)](docs/server-setup.md) · [Değişiklikler](CHANGELOG.md)
 
 </div>
 

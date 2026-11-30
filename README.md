@@ -15,7 +15,7 @@ It plays **both ends** of your platform at once and writes the performance repor
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Docker-555)
 ![Node](https://img.shields.io/badge/node-%E2%89%A518-339933?logo=node.js&logoColor=white)
 
-[Türkçe](README.tr.md) · [Server setup guide](docs/server-setup.md) · [Changelog](CHANGELOG.md)
+[Website](https://peritotr.github.io/smpp-tester/) · [Türkçe](README.tr.md) · [Server setup guide](docs/server-setup.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -388,6 +388,24 @@ Pushing a tag like `v1.4.0` builds the desktop apps for all three platforms, cre
 **Adding a language:** add a dictionary next to `TR` in `ui/i18n.js`, register it in `DICTS` and `LOCALES`, and add an `<option>` to the language selectors. `npm run i18n` lists strings that are still missing.
 
 Issues and pull requests are welcome.
+
+## FAQ
+
+**Is there a free SMPP load testing tool with a UI?**
+This one. SMPP Tester is MIT-licensed and runs as a desktop app or as a web app on your server. It sends traffic, measures it and writes the report, so there are no scripts to maintain.
+
+**Can it work as an SMSC simulator on its own?**
+Yes. Start the built-in vendor from the Vendor tab and point your platform at it. It accepts binds and submit_sm, sends DLRs and can be told to throttle, slow down or fail DLRs. You don't have to run a load test at the same time.
+
+**How do I test the TPS limit of my SMS gateway?**
+Run a step test: it raises the rate in steps until latency leaves its baseline, and the report gives the TPS where that happened and the likely cause. See [Testing your platform](#testing-your-platform-a-quick-recipe).
+
+**How do I check prefix routing and failover between vendors?**
+With the [routing test](#routing-test): up to 4 customer accounts and 4 vendors, a prefix mix per customer, and a button to take a vendor down during the run.
+
+## Related
+
+[SIP Tester](https://github.com/peritotr/sip-tester) does the same for voice: a SIP load tester for PBXes and SIP servers, with a built-in carrier trunk on the far side.
 
 ## Security
 
