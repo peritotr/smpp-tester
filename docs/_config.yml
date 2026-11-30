@@ -1,0 +1,10 @@
+title: SMPP Tester
+description: "Free SMPP load tester, test client and SMSC simulator in one app. Measure TPS, latency, DLRs and message loss of your SMS gateway. macOS, Windows, Linux and Docker."
+url: https://peritotr.github.io
+baseurl: /smpp-tester
+lang: en
+plugins:
+  - jekyll-sitemap
+  - jekyll-seo-tag
+exclude:
+  - og-source.html

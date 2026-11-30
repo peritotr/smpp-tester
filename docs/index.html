@@ -1,0 +1,92 @@
+---
+layout: null
+---
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SMPP Tester: open-source SMPP load testing tool and SMSC simulator</title>
+<meta name="description" content="Free SMPP load tester, test client and SMSC simulator in one app. Measure TPS, latency, DLRs and message loss of your SMS gateway. macOS, Windows, Linux and Docker.">
+<meta name="keywords" content="SMPP load testing, SMPP tester, SMPP client, SMSC simulator, mock SMSC, SMPP performance test, SMS gateway load test, ESME, DLR, TPS">
+<link rel="canonical" href="https://peritotr.github.io/smpp-tester/">
+<link rel="icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="SMPP Tester: open-source SMPP load testing tool and SMSC simulator">
+<meta property="og:description" content="Free SMPP load tester, test client and SMSC simulator in one app. Measure TPS, latency, DLRs and message loss of your SMS gateway. macOS, Windows, Linux and Docker.">
+<meta property="og:url" content="https://peritotr.github.io/smpp-tester/">
+<meta property="og:image" content="https://peritotr.github.io/smpp-tester/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">[{"@context":"https://schema.org","@type":"SoftwareApplication","name":"SMPP Tester","description":"Free SMPP load tester, test client and SMSC simulator in one app. Measure TPS, latency, DLRs and message loss of your SMS gateway. macOS, Windows, Linux and Docker.","url":"https://peritotr.github.io/smpp-tester/","downloadUrl":"https://github.com/peritotr/smpp-tester/releases/latest","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Levent Karamanlı"},"codeRepository":"https://github.com/peritotr/smpp-tester","image":"https://peritotr.github.io/smpp-tester/og.png"},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is SMPP Tester?","acceptedAnswer":{"@type":"Answer","text":"A free, MIT-licensed tool for testing SMS platforms over SMPP. It combines an SMPP test client (ESME), a load generator and an SMSC simulator, and writes a performance report after each run."}},{"@type":"Question","name":"How many messages per second can it send?","acceptedAnswer":{"@type":"Answer","text":"About 20,000 TPS with delivery receipts on a 2-vCPU machine, with the client and the mock vendor on the same box. On a bigger server the load is spread over worker threads."}},{"@type":"Question","name":"Can I use it as an SMSC simulator?","acceptedAnswer":{"@type":"Answer","text":"Yes. The built-in vendor accepts binds and submit_sm, returns DLRs and can be made to misbehave on purpose: throttling, slow responses, failing DLRs, a backed-up queue. It can also be used on its own, without running a load test."}},{"@type":"Question","name":"Which SMPP versions and encodings are supported?","acceptedAnswer":{"@type":"Answer","text":"SMPP 3.4 binds as transceiver, transmitter or receiver, over plain TCP or TLS. Messages can be GSM-7, Latin-1 or UCS-2, and long messages are split with UDH or message_payload."}},{"@type":"Question","name":"Does it run on a server?","acceptedAnswer":{"@type":"Answer","text":"Yes. Besides the desktop app for macOS, Windows and Linux there is a Docker web edition with the same interface behind a password, meant to run next to the platform you are testing."}}]}]</script>
+<style>
+:root{--bg:#fff;--fg:#1c2128;--mut:#57606a;--line:#d8dee4;--card:#f6f8fa;--acc:#1f6feb}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--mut:#9198a1;--line:#30363d;--card:#161b22}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+.w{max-width:1040px;margin:0 auto;padding:0 20px}
+header{border-bottom:1px solid var(--line)}header .w{display:flex;align-items:center;gap:12px;height:60px}
+header img{width:32px;height:32px}header b{font-size:18px}header nav{margin-left:auto;display:flex;gap:18px;font-size:15px}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+.hero{padding:56px 0 32px}h1{font-size:clamp(28px,5vw,42px);line-height:1.15;margin:0 0 16px;letter-spacing:-.01em}
+.lead{font-size:18px;color:var(--mut);max-width:760px;margin:0 0 28px}
+.btns{display:flex;flex-wrap:wrap;gap:12px}.btn{display:inline-block;padding:10px 18px;border-radius:6px;border:1px solid var(--line);font-weight:600;color:var(--fg)}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}.btn:hover{text-decoration:none;filter:brightness(1.08)}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:36px 0 0;font:14px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mut)}
+.flow span.n{border:1px solid var(--line);background:var(--card);color:var(--fg);padding:8px 12px;border-radius:6px}.flow span.n.mid{border-color:var(--acc)}
+h2{font-size:26px;margin:56px 0 20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.card{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:18px 20px}.card h3{margin:0 0 6px;font-size:17px}.card p{margin:0;color:var(--mut);font-size:15px}
+figure{margin:0 0 28px}figure img{width:100%;height:auto;max-height:620px;object-fit:cover;object-position:top;border:1px solid var(--line);border-radius:8px}figcaption{color:var(--mut);font-size:14px;margin-top:6px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow-x:auto;font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+details{border-bottom:1px solid var(--line);padding:14px 0}summary{cursor:pointer;font-weight:600}details p{color:var(--mut);margin:8px 0 0}
+footer{border-top:1px solid var(--line);margin-top:64px;padding:24px 0 40px;color:var(--mut);font-size:14px}
+@media (max-width:600px){header nav a:not(:last-child){display:none}.flow .arr{display:none}}
+</style>
+</head>
+<body>
+<header><div class="w"><img src="icon.png" alt="" width="32" height="32"><b>SMPP Tester</b>
+<nav><a href="#features">Features</a><a href="#get-started">Get started</a><a href="#faq">FAQ</a><a href="https://github.com/peritotr/smpp-tester">GitHub</a></nav></div></header>
+<main class="w">
+<section class="hero">
+<h1>SMPP load testing tool and SMSC simulator</h1>
+<p class="lead">SMPP Tester is an SMPP client, a load generator and a mock SMSC in one open-source app. It connects to your SMS gateway as a customer, receives the routed traffic as a vendor and sends the DLRs back, so you can see how many TPS your platform really handles and what happens to each message along the way.</p>
+<div class="btns"><a class="btn p" href="https://github.com/peritotr/smpp-tester/releases/latest">Download</a><a class="btn" href="https://github.com/peritotr/smpp-tester">Source on GitHub</a><a class="btn" href="#get-started">Run with Docker</a></div>
+<div class="flow" aria-label="How it is connected"><span class="n">SMPP Tester (client)</span><span class="arr">── submit_sm ▶</span><span class="n mid">Your SMS platform</span><span class="arr">── submit_sm ▶</span><span class="n">SMPP Tester (vendor)</span><span class="arr">◀ DLR</span></div>
+</section>
+
+<h2 id="features">What it does</h2>
+<div class="grid">
+<div class="card"><h3>Load and step tests</h3><p>Up to 20,000 TPS with DLRs from a 2-vCPU machine. Step tests raise the rate until latency starts to climb and the report names the TPS where it happened.</p></div>
+<div class="card"><h3>Mock SMSC (vendor)</h3><p>Your platform binds to it as a supplier. Set DLR delay, failure rate, TPS limit, response delay and a slow queue to see how the gateway copes with a bad operator.</p></div>
+<div class="card"><h3>End-to-end tracking</h3><p>Every message carries a marker. The vendor side reports lost and duplicate messages and the latency through your platform, not just how fast it accepts submit_sm.</p></div>
+<div class="card"><h3>Routing tests</h3><p>Up to 4 customers and 4 vendors in one run. Checks that each prefix lands at the right vendor, that failover works and that each DLR goes back to the customer that sent the message.</p></div>
+<div class="card"><h3>DLR redelivery</h3><p>Undeliverable DLRs are kept per system_id, survive a restart and are sent again when the account binds, like a real SMSC. Per-message records list duplicate and missing DLRs.</p></div>
+<div class="card"><h3>Reports</h3><p>Saved after every test with latency onset, saturation point and its likely cause, pass/fail against your SLA, and PDF, CSV or JSON export.</p></div>
+</div>
+
+<h2>Screenshots</h2>
+<figure><a href="screenshots/load-test.png"><img src="screenshots/load-test.png" alt="SMPP load test running at a target TPS with live latency charts" loading="lazy"></a><figcaption>SMPP load test running at a target TPS with live latency charts</figcaption></figure>
+<figure><a href="screenshots/report.png"><img src="screenshots/report.png" alt="SMPP performance report with latency onset and step table" loading="lazy"></a><figcaption>SMPP performance report with latency onset and step table</figcaption></figure>
+
+<h2 id="get-started">Get started</h2>
+<p><b>Desktop app.</b> Download the build for macOS, Windows or Linux from the <a href="https://github.com/peritotr/smpp-tester/releases/latest">latest release</a>.</p>
+<p><b>Server.</b> Run the web edition with Docker on a Linux server next to the system you are testing:</p>
+<pre>mkdir smpp-tester &amp;&amp; cd smpp-tester
+curl -fsSLO https://raw.githubusercontent.com/peritotr/smpp-tester/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/peritotr/smpp-tester/main/.env.example -o .env
+nano .env          # set UI_PASSWORD
+docker compose up -d</pre>
+<p>Sizing, firewall and a test plan are in the <a href="server-setup.html">server setup guide</a>. The full feature list is in the <a href="https://github.com/peritotr/smpp-tester#readme">README</a>.</p>
+
+<h2 id="faq">FAQ</h2>
+<details><summary>What is SMPP Tester?</summary><p>A free, MIT-licensed tool for testing SMS platforms over SMPP. It combines an SMPP test client (ESME), a load generator and an SMSC simulator, and writes a performance report after each run.</p></details>
+<details><summary>How many messages per second can it send?</summary><p>About 20,000 TPS with delivery receipts on a 2-vCPU machine, with the client and the mock vendor on the same box. On a bigger server the load is spread over worker threads.</p></details>
+<details><summary>Can I use it as an SMSC simulator?</summary><p>Yes. The built-in vendor accepts binds and submit_sm, returns DLRs and can be made to misbehave on purpose: throttling, slow responses, failing DLRs, a backed-up queue. It can also be used on its own, without running a load test.</p></details>
+<details><summary>Which SMPP versions and encodings are supported?</summary><p>SMPP 3.4 binds as transceiver, transmitter or receiver, over plain TCP or TLS. Messages can be GSM-7, Latin-1 or UCS-2, and long messages are split with UDH or message_payload.</p></details>
+<details><summary>Does it run on a server?</summary><p>Yes. Besides the desktop app for macOS, Windows and Linux there is a Docker web edition with the same interface behind a password, meant to run next to the platform you are testing.</p></details>
+
+<h2>Also from us</h2>
+<p><a href="https://peritotr.github.io/sip-tester/"><b>SIP Tester</b></a>: The same approach for voice: a SIP load tester for PBXes and SIP servers.</p>
+</main>
+<footer><div class="w">SMPP Tester is free and open source under the MIT licence. Made by <a href="https://github.com/peritotr">Levent Karamanlı</a> · <a href="https://github.com/peritotr/smpp-tester">github.com/peritotr/smpp-tester</a></div></footer>
+</body>
+</html>

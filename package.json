@@ -12,9 +12,15 @@
     "telecom",
     "esme",
     "dlr",
-    "electron"
+    "electron",
+    "smpp-client",
+    "smsc-simulator",
+    "sms-gateway",
+    "a2p",
+    "load-tester",
+    "performance-testing"
   ],
-  "homepage": "https://github.com/peritotr/smpp-tester#readme",
+  "homepage": "https://peritotr.github.io/smpp-tester/",
   "bugs": {
     "url": "https://github.com/peritotr/smpp-tester/issues"
   },
