@@ -118,7 +118,7 @@ window.RoutingReport = function (rep, h) {
     // Vendors
     html += `<section><h2>${esc(t('Vendors'))}</h2><div class="scroll"><table><thead><tr><th>Vendor</th><th>${esc(t('Port'))} · system_id</th><th>${esc(t('Should get'))}</th><th>${esc(t('Behaviour'))}</th><th class="n">${esc(t('Received'))}</th>
       <th class="n">${esc(t('End-to-end p50 / p95 / p99'))}</th><th class="n">${esc(t('Duplicates'))}</th><th class="n">${esc(t('Misrouted'))}</th></tr></thead><tbody>
-      ${V.map(v => { const e = v.e2e || {}; const beh = [v.respDelay ? t('response {ms} ms', { ms: v.respDelay }) : '', t('DLR after {ms} ms', { ms: v.dlrDelay }), v.failPct ? t('{p}% failed DLRs', { p: v.failPct }) : '', v.maxTps ? t('limit {n} TPS', { n: N(v.maxTps) }) : ''].filter(Boolean).join(' · ');
+      ${V.map(v => { const e = v.e2e || {}; const beh = [v.respDelay ? t('response {ms} ms', { ms: v.respDelay }) : '', t('DLR after {ms} ms', { ms: v.dlrDelay }), v.failPct ? t('{p}% failed DLRs', { p: v.failPct }) : '', v.maxTps ? t('limit {n} TPS', { n: N(v.maxTps) }) : '', v.dupPct ? t('{p}% duplicate DLRs after {ms} ms ({n} sent)', { p: v.dupPct, ms: v.dupDelay, n: N(v.dupSent || 0) }) : ''].filter(Boolean).join(' · ');
         return `<tr><td>${esc(v.name)}</td><td class="mono">${v.port} · ${esc(v.systemId)}</td><td class="mono">${esc(v.expect.join(', ') || '—')}${v.backup && v.backup.length ? `<br><span class="muted">${esc(t('backup'))}: ${esc(v.backup.join(', '))}</span>` : ''}</td><td>${esc(beh)}</td><td class="n">${N(v.received)}</td>
         <td class="n">${MS(e.p50)} / ${MS(e.p95)} / ${MS(e.p99)}</td><td class="n ${v.dup ? 'err' : ''}">${N(v.dup)}</td><td class="n ${v.misroute ? 'err' : ''}">${N(v.misroute)}</td></tr>`; }).join('')}
       </tbody></table></div>

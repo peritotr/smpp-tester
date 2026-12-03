@@ -142,6 +142,10 @@ class MockSmsc extends EventEmitter {
       dlrDelayMode: ['fixed', 'uniform', 'normal', 'exponential'].includes(opts.dlrDelayMode) ? opts.dlrDelayMode : 'fixed',
       dlrDelaySpread: Math.max(0, num(opts.dlrDelaySpread, 0)),
       failRate: Math.max(0, Math.min(1, Number(opts.failRate || 0))),
+      // Test scenario: after a DLR is confirmed, send the same DLR again (same id, stat and dates) for this share of
+      // messages, dupDlrDelay ms later. Off by default
+      dupDlrRate: Math.max(0, Math.min(1, Number(opts.dupDlrPct || 0) / 100)),
+      dupDlrDelayMs: Math.max(0, num(opts.dupDlrDelay, 5000)),
       maxTps: Math.max(0, Number(opts.maxTps || 0)),          // 0 = unlimited
       respDelay: Math.max(0, Number(opts.respDelay || 0)),
       capacity: Math.max(0, Number(opts.capacity || 0)),       // 0 = unlimited; above it responses wait in a queue
@@ -208,7 +212,7 @@ class MockSmsc extends EventEmitter {
     const r = this.sec.resp.summary(); this.sec.resp = new Hist();
     this.emit('stats', { ...this.stats, msgTotal: this.msgTotal, conns: [...this.conns].filter(c => c.bound).length,
       dlrPending: D.pending, dlrPendingBySid: bySid, dlrRetryWaiting: retryWaiting,
-      dlrRedelivered: M.redelivered, dlrExpired: M.expired, dlrDropped: M.dropped, dlrRetried: M.retried,
+      dlrRedelivered: M.redelivered, dlrDuplicates: M.dupDlr, dlrExpired: M.expired, dlrDropped: M.dropped, dlrRetried: M.retried,
       dlrRejected: Object.values(M.rejectedByCode).reduce((a, b) => a + b, 0), dlrPermanentFailed: M.permanentFailed,
       submitRespP99: r.p99 ?? null,
       respQueue: (this.respQ || []).length - (this.respHead || 0),
@@ -409,7 +413,7 @@ class MockSmsc extends EventEmitter {
   // pending DLR costs a few hundred bytes of memory.
   _dlrPdu(r, seq) {
     if (r.body) { const h = header(CMD.deliver_sm, 0, seq, r.body.length); r.body.copy(h, 16); return h; } // restored from 1.6.0
-    const txt = `id:${r.id} sub:001 dlvrd:${r.fail ? '000' : '001'} submit date:${ymdhm(r.created)} done date:${ymdhm(r.due)} stat:${r.fail ? 'UNDELIV' : 'DELIVRD'} err:${r.fail ? '001' : '000'} text:`;
+    const txt = `id:${r.id} sub:001 dlvrd:${r.fail ? '000' : '001'} submit date:${ymdhm(r.created)} done date:${ymdhm(r.done || r.due)} stat:${r.fail ? 'UNDELIV' : 'DELIVRD'} err:${r.fail ? '001' : '000'} text:`;
     const len = 1 + 2 + r.dst.length + 1 + 2 + r.src.length + 1 + 10 + txt.length + 4 + r.id.length + 1 + 5;
     const b = header(CMD.deliver_sm, 0, seq, len); let o = 16;
     b[o++] = 0;                                                         // service_type
@@ -472,8 +476,23 @@ class MockSmsc extends EventEmitter {
     if (r.gone) return;
     r.gone = true; this.D.pending--; this._sid(r.sid).pending--;
     if (this.journal) this.journal.remove(r.k);
-    if (why === 'ok' || why === 'redelivered') { this.M.confirmed++; this.win.confirmed++; if (why === 'redelivered') this.M.redelivered++; }
+    if (why === 'ok' || why === 'redelivered') {
+      this.M.confirmed++; this.win.confirmed++; if (why === 'redelivered') this.M.redelivered++;
+      if (r.dup) this.M.dupDlr++;
+      else if (this.o.dupDlrRate && Math.random() < this.o.dupDlrRate) this._dlrDup(r);
+    }
     else this._count(why, reason);
+  }
+
+  // The deliberate second DLR: a byte-for-byte copy of a confirmed one, queued like any DLR (held while the system_id
+  // has no bind, kept on disk, retried), so it can also arrive after a vendor restart
+  _dlrDup(r) {
+    const D = this.D; if (D.pending >= this.o.maxPendingDlr) return;
+    const n = D.n++, now = Date.now();
+    const d = { ...r, k: this.idPrefix + '.' + n.toString(36), n, due: now + this.o.dupDlrDelayMs, done: r.done || r.due, dup: true, held: false, fails: 0, nextAt: 0, attempts: 0, c: null, gone: false };
+    D.pending++; this._sid(d.sid).pending++;
+    if (this.journal) this.journal.add(d);
+    D.delay.push(d);
   }
 
   // Not confirmed: a transient error or no deliver_sm_resp in time. Retried after an exponential back-off with jitter
@@ -613,7 +632,7 @@ class MockSmsc extends EventEmitter {
   // Counters since the last reset (resettable over HTTP), plus a window for rates and the periodic log line
   resetMetrics() {
     const prev = this.M;
-    this.M = { since: Date.now(), submitted: 0, throttled: 0, dlrSent: 0, confirmed: 0, redelivered: 0, retried: 0, timeouts: 0,
+    this.M = { since: Date.now(), submitted: 0, throttled: 0, dlrSent: 0, confirmed: 0, redelivered: 0, retried: 0, timeouts: 0, dupDlr: 0,
       rejectedByCode: {}, permanentFailed: 0, dropped: 0, dropReasons: {}, expired: 0, resp: new Hist() };
     this.win = this._newWin(); this.sec = { resp: new Hist() };
     this.cpu = { at: performance.now(), usage: process.cpuUsage() };
@@ -642,7 +661,7 @@ class MockSmsc extends EventEmitter {
       submitResp: pct(M.resp),                                    // ms, request read → response written, since reset
       submitted: M.submitted, throttled: M.throttled,
       rates: { windowSeconds: +secs.toFixed(1), submitTps: Math.round(w.submitted / secs), dlrSentTps: Math.round(w.dlrSent / secs), dlrConfirmedTps: Math.round(w.confirmed / secs), dlrRejectedTps: Math.round(w.rejected / secs), submitResp: pct(w.resp) },
-      dlr: { ...this._depth(), sent: M.dlrSent, confirmed: M.confirmed, redelivered: M.redelivered, retried: M.retried, timeouts: M.timeouts,
+      dlr: { ...this._depth(), sent: M.dlrSent, confirmed: M.confirmed, redelivered: M.redelivered, duplicatesSent: M.dupDlr, retried: M.retried, timeouts: M.timeouts,
         rejectedByCode: { ...M.rejectedByCode }, permanentFailed: M.permanentFailed, dropped: M.dropped, dropReasons: { ...M.dropReasons }, expired: M.expired },
       process: { cpuPct: +cpuPct.toFixed(1), heapMB: Math.round(mem.heapUsed / 1048576), rssMB: Math.round(mem.rss / 1048576),
         eventLoopDelayP99Ms: this.loopDelay ? +(this.loopDelay.percentile(99) / 1e6).toFixed(2) : null },

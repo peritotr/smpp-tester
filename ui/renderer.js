@@ -198,7 +198,7 @@ document.querySelectorAll('.tabs button[data-tab]').forEach(b => b.onclick = () 
 let mockOn = false, lastMockStats = null;
 window.mockState = { on: false, e2e: null };
 const MOCK_FIELDS = ['mockListen','mockPort','mockDelay','mockSystemId','mockFail','mockMaxTps','mockRespDelay','mockCapacity','mockIdReuse','mockRedeliver','mockRedeliverTps','mockRetention',
-  'mockDelayMode','mockDelaySpread','mockDlrTps','mockDlrTpsBind','mockDlrWindow','mockMaxAttempts','mockRetryMin','mockRetryMax','mockPermErrors','mockMetricsPort'];
+  'mockDelayMode','mockDelaySpread','mockDlrTps','mockDlrTpsBind','mockDlrWindow','mockMaxAttempts','mockRetryMin','mockRetryMax','mockPermErrors','mockMetricsPort','mockDupPct','mockDupDelay'];
 try { const o = JSON.parse(localStorage.getItem('mockForm') || '{}'); for (const k in o) setVal(k, o[k]); } catch {}
 const saveMockForm = () => { const o = {}; MOCK_FIELDS.forEach(f => o[f] = val(f)); try { localStorage.setItem('mockForm', JSON.stringify(o)); } catch {} };
 MOCK_FIELDS.forEach(f => $(f).addEventListener('change', saveMockForm));
@@ -218,7 +218,7 @@ $('mockToggle').onclick = async () => {
     const r = await api.mockStart({
       port: val('mockPort'), bindHost: val('mockListen'), dlrDelay: Number(val('mockDelay')), failRate: Number(val('mockFail')) / 100,
       maxTps: Number(val('mockMaxTps')), respDelay: Number(val('mockRespDelay')), capacity: Number(val('mockCapacity')), systemId: val('mockSystemId').trim(), password: val('mockPassword'),
-      idReuse: Number(val('mockIdReuse')) || 0,
+      idReuse: Number(val('mockIdReuse')) || 0, dupDlrPct: Number(val('mockDupPct')) || 0, dupDlrDelay: Number(val('mockDupDelay')) || 0,
       dlrRedelivery: !!val('mockRedeliver'), dlrRedeliveryTps: Number(val('mockRedeliverTps')) || 500, dlrRetentionHours: Number(val('mockRetention')) || 72,
       dlrDelayMode: val('mockDelayMode'), dlrDelaySpread: Number(val('mockDelaySpread')) || 0,
       dlrMaxTps: Number(val('mockDlrTps')) || 0, dlrMaxTpsPerBind: Number(val('mockDlrTpsBind')) || 0, dlrWindow: Number(val('mockDlrWindow')) || 1000,
@@ -245,7 +245,7 @@ api.on('app:sync', st => {
     if (st.mock.on && st.mock.opts) {
       const o = st.mock.opts;
       setVal('mockListen', o.bindHost); setVal('mockPort', o.port); setVal('mockDelay', o.dlrDelay); setVal('mockSystemId', o.systemId || '');
-      setVal('mockFail', Math.round((o.failRate || 0) * 100)); setVal('mockMaxTps', o.maxTps || 0); setVal('mockRespDelay', o.respDelay || 0); setVal('mockCapacity', o.capacity || 0); setVal('mockIdReuse', o.idReuse || 0);
+      setVal('mockFail', Math.round((o.failRate || 0) * 100)); setVal('mockMaxTps', o.maxTps || 0); setVal('mockRespDelay', o.respDelay || 0); setVal('mockCapacity', o.capacity || 0); setVal('mockIdReuse', o.idReuse || 0); setVal('mockDupPct', o.dupDlrPct || 0); setVal('mockDupDelay', o.dupDlrDelay ?? 5000);
       setVal('mockRedeliver', o.dlrRedelivery !== false); setVal('mockRedeliverTps', o.dlrRedeliveryTps || 500); setVal('mockRetention', o.dlrRetentionHours || 72);
       setVal('mockDelayMode', o.dlrDelayMode || 'fixed'); setVal('mockDelaySpread', o.dlrDelaySpread || 0); setVal('mockDlrTps', o.dlrMaxTps || 0); setVal('mockDlrTpsBind', o.dlrMaxTpsPerBind || 0);
       setVal('mockDlrWindow', o.dlrWindow || 1000); setVal('mockMaxAttempts', o.dlrMaxAttempts || 0); setVal('mockRetryMin', o.dlrRetryMinMs || 1000); setVal('mockRetryMax', o.dlrRetryMaxMs || 30000);
@@ -273,6 +273,7 @@ function renderMockStats() {
   $('mockStats').textContent = t('Bound {conns} · received {rx}/s · throttled {thr}/s · DLR {dlr}/s · pending DLR {pend}', { conns: m.conns, rx: m.rx, thr: m.throttled, dlr: m.dlrSent, pend: m.dlrPending })
     + (m.respQueue ? ' · ' + t('queue {n}', { n: m.respQueue }) : '')
     + (m.dlrRedelivered || m.dlrExpired || m.dlrDropped || m.dlrRetried ? '\n' + t('DLR redelivered {r} · retried {t} · expired {e} · dropped {d}', { r: m.dlrRedelivered || 0, t: m.dlrRetried || 0, e: m.dlrExpired || 0, d: m.dlrDropped || 0 }) : '')
+    + (m.dlrDuplicates ? '\n' + t('Duplicate DLRs sent on purpose: {n}', { n: m.dlrDuplicates }) : '')
     + (m.dlrRejected || m.dlrPermanentFailed ? ' · ' + t('rejected {j} · permanent failures {p}', { j: m.dlrRejected || 0, p: m.dlrPermanentFailed || 0 }) : '')
     + (m.submitRespP99 != null ? '\n' + t('submit_sm_resp p99 {ms} ms', { ms: m.submitRespP99.toFixed(1) }) : '');
   // Pending DLRs per system_id (title of the stats line)
