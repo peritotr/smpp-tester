@@ -7,7 +7,7 @@
 //   e.g. node tools/mini-router.js 2900 9053=127.0.0.1:2901:vendA:pw 9054=127.0.0.1:2902:vendB:pw
 const smpp = require('smpp');
 
-function miniRouter({ port, routes, misrouteEvery = 0, wrongDlrEvery = 0, dropEvery = 0, textEvery = 0, stripEvery = 0, dcsEvery = 0, dupDlrEvery = 0, failover = false, log = () => {} }) {
+function miniRouter({ port, routes, misrouteEvery = 0, wrongDlrEvery = 0, dropEvery = 0, textEvery = 0, stripEvery = 0, dcsEvery = 0, dupDlrEvery = 0, passVendorDups = false, failover = false, log = () => {} }) {
   const vendors = [], customers = new Set(), byVendorId = new Map();
   let seq = 0, nSub = 0, nDlr = 0, nDrop = 0, nDup = 0, closed = false; let allUp = false;
   const stats = { dupDlr: 0, failedOver: 0, misrouted: 0, wrongDlr: 0, dropped: 0, textChanged: 0, stripped: 0, dcsChanged: 0 }; let nMod = 0;
@@ -32,7 +32,7 @@ function miniRouter({ port, routes, misrouteEvery = 0, wrongDlrEvery = 0, dropEv
     s.send(pdu.response());
     const vid = pdu.receipted_message_id || (/id:(\S+)/.exec(String(pdu.short_message && pdu.short_message.message || '')) || [])[1];
     const m = byVendorId.get(vid); if (!m) return;
-    byVendorId.delete(vid);
+    if (!passVendorDups) byVendorId.delete(vid); // passVendorDups: a vendor's second DLR for the same id goes to the customer too
     let to = m.customer;
     if (wrongDlrEvery && ++nDlr % wrongDlrEvery === 0) { const other = [...customers].find(c => c.sid !== m.customer.sid && c.bound); if (other) { to = other; stats.wrongDlr++; } }
     if (!to.bound) return;

@@ -14,6 +14,9 @@ const MAX = 4;
 const normNum = v => String(v || '').replace(/\D/g, '').replace(/^00/, '');
 const prefixOf = dst => normNum(String(dst).replace(/[xX].*$/, ''));
 const list = v => String(v || '').split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+// A vendor's duplicate-DLR settings: [exact %, new done date %, different status %, after ms]. dupPct is the 1.12.0 field
+const dupOf = v => [Number(v.dupExact ?? v.dupPct) || 0, Number(v.dupDone) || 0, Number(v.dupStatus) || 0, Number(v.dupDelay ?? 5000)];
+const dupText = v => { const [e, d, s, ms] = dupOf(v); return e || d || s ? `dup exact ${e}% / done+1m ${d}% / UNDELIV ${s}% after ${ms} ms` : 'no duplicate DLRs'; };
 const dstList = v => list(v).map(x => x.replace(/:[\d.]+$/, ''));
 const err = (key, p) => Object.assign(new Error(key.replace(/\{(\w+)\}/g, (_, k) => p && p[k] != null ? p[k] : '')), { key, p });
 
@@ -32,6 +35,7 @@ class RoutingRun extends EventEmitter {
     const sids = V.map(v => String(v.systemId || '').trim());
     if (sids.some(s => !s)) throw err('Each vendor needs a system_id');
     if (new Set(sids).size !== sids.length) throw err('Each vendor needs its own system_id');
+    for (const v of V) { const [e, d, s] = dupOf(v); if (e + d + s > 100) throw err('{name}: the duplicate DLR shares add up to more than 100%', { name: v.name || v.systemId }); }
     return V;
   }
   _check(spec) {
@@ -41,7 +45,7 @@ class RoutingRun extends EventEmitter {
     return { V, C };
   }
   // Same vendor settings → the running vendors can be reused (the platform stays bound to them)
-  _vkey(V) { return JSON.stringify(V.map(v => [Number(v.port), String(v.systemId).trim(), v.password || '', v.bindHost || '0.0.0.0', Number(v.respDelay) || 0, Number(v.dlrDelay ?? 1000), Number(v.failPct) || 0, Number(v.maxTps) || 0, Number(v.dupPct) || 0, Number(v.dupDelay ?? 5000), v.name || ''])); }
+  _vkey(V) { return JSON.stringify(V.map(v => [Number(v.port), String(v.systemId).trim(), v.password || '', v.bindHost || '0.0.0.0', Number(v.respDelay) || 0, Number(v.dlrDelay ?? 1000), Number(v.failPct) || 0, Number(v.maxTps) || 0, ...dupOf(v), v.name || ''])); }
   get vendorsUp() { return !!(this.vendors && this.vendors.length && this.vendors.every(v => v.proc)); }
 
   // Start the vendors on their own, so the platform can bind to them before the test (and stay bound between tests)
@@ -91,7 +95,8 @@ class RoutingRun extends EventEmitter {
     const T = spec.clients && spec.clients.length && spec.text != null ? this._expected(spec) : null;
     const runId = T && this.evidenceDir ? new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-') + '-' + Math.random().toString(36).slice(2, 6) : null;
     const routing = v => ({ prefixes, expect: list(v.prefixes).map(normNum).filter(Boolean), backup: list(v.backup).map(normNum).filter(Boolean), name: v.name || '', text: T ? T.text : null, dcs: T ? T.dcs : null,
-      evidence: runId ? path.join(this.evidenceDir, `${runId}-${String(v.name || v.systemId).replace(/[^\w.-]+/g, '_')}.csv.gz`) : null });
+      evidence: runId ? path.join(this.evidenceDir, `${runId}-${String(v.name || v.systemId).replace(/[^\w.-]+/g, '_')}.csv.gz`) : null,
+      dupFile: runId && dupOf(v).slice(0, 3).some(Boolean) ? path.join(this.evidenceDir, `${runId}-${String(v.name || v.systemId).replace(/[^\w.-]+/g, '_')}-duplicate-dlrs.csv.gz`) : null });
     V.forEach((v, i) => { if (!v.name) v.name = 'Vendor ' + String.fromCharCode(65 + i); });
     if (this.vendorsUp && this.vkey === key) {
       // A vendor left down by a failover test comes back for the new test
@@ -119,13 +124,13 @@ class RoutingRun extends EventEmitter {
         v.proc.post({ type: 'start', opts: {
           port: Number(d.port), bindHost: d.bindHost || '0.0.0.0', systemId: String(d.systemId).trim(), password: d.password || '',
           respDelay: Number(d.respDelay) || 0, dlrDelay: Number(d.dlrDelay ?? 1000), failRate: Math.max(0, Math.min(1, (Number(d.failPct) || 0) / 100)),
-          maxTps: Number(d.maxTps) || 0, dupDlrPct: Number(d.dupPct) || 0, dupDlrDelay: Number(d.dupDelay ?? 5000), metricsPort: 0, metricsLog: false, routing: routing(d),
+          maxTps: Number(d.maxTps) || 0, ...(([e, dn, s, ms]) => ({ dupExactPct: e, dupDonePct: dn, dupStatusPct: s, dupDlrDelay: ms }))(dupOf(d)), metricsPort: 0, metricsLog: false, routing: routing(d),
           // Pending DLRs are kept on disk per port, so a vendor stopped and started again (or the app restarted) still sends them
           stateDir: this.stateDir || '',
         } });
       })));
     } catch (e) { this._killVendors(); throw e; }
-    this.vendors.forEach(v => this._log('{name} listening on port {port} (system_id {sid}), expects {pre}', { name: v.name, port: v.def.port, sid: v.def.systemId, pre: v.expect.join(', ') || '—' }));
+    this.vendors.forEach(v => this._log('{name} listening on port {port} (system_id {sid}), expects {pre}; DLR after {ms} ms, {dup}', { name: v.name, port: v.def.port, sid: v.def.systemId, pre: v.expect.join(', ') || '—', ms: Number(v.def.dlrDelay ?? 1000), dup: dupText(v.def) }));
     return true;
   }
 
@@ -241,7 +246,7 @@ class RoutingRun extends EventEmitter {
     return Promise.all((this.vendors || []).map(v => new Promise(res => {
       if (!v.proc) return res();
       const rid = Math.random().toString(36).slice(2), timer = setTimeout(res, 15000);
-      v.onEvidence = m => { if (m.rid !== rid) return; clearTimeout(timer); v.evidence = m.file ? { file: path.basename(m.file), rows: m.rows } : null; res(); };
+      v.onEvidence = m => { if (m.rid !== rid) return; clearTimeout(timer); v.evidence = m.file ? { file: path.basename(m.file), rows: m.rows } : null; v.dupExport = m.dupFile ? { file: path.basename(m.dupFile), rows: m.dupRows } : null; res(); };
       v.proc.post({ type: 'evidenceClose', rid });
     })));
   }
@@ -314,9 +319,9 @@ class RoutingRun extends EventEmitter {
       version: 1, kind: 'routing', name: S.name || '', createdAt: Date.now(), startedAt: this.startedAt, endedAt: Date.now(),
       test: { duration: S.duration, ramp: S.ramp, dlr: S.dlr !== false, dlrWait: S.dlrWait, respTimeout: S.respTimeout, text: S.text, encoding: S.encoding },
       vendors: vendors.map(v => ({ name: v.name, port: Number(v.def.port), systemId: v.def.systemId, expect: v.expect, respDelay: Number(v.def.respDelay) || 0, dlrDelay: Number(v.def.dlrDelay ?? 1000),
-        failPct: Number(v.def.failPct) || 0, maxTps: Number(v.def.maxTps) || 0, dupPct: Number(v.def.dupPct) || 0, dupDelay: Number(v.def.dupDelay ?? 5000), dupSent: v.stats ? v.stats.dlrDuplicates || 0 : 0,
+        failPct: Number(v.def.failPct) || 0, maxTps: Number(v.def.maxTps) || 0, dupSettings: (([exact, done, status, after]) => ({ exact, done, status, after }))(dupOf(v.def)), dupStats: v.stats && v.stats.dlrDuplicates && typeof v.stats.dlrDuplicates === 'object' ? v.stats.dlrDuplicates : null, dupExport: v.dupExport || null,
         received: v.stats ? v.stats.e2e.n : 0, dup: v.stats ? v.stats.e2e.dup : 0, e2e: v.stats ? v.stats.e2e.total : null,
-        misroute: v.stats && v.stats.routing ? v.stats.routing.misroute : 0, samples: v.stats && v.stats.routing ? v.stats.routing.samples : [],
+        misroute: v.stats && v.stats.routing ? v.stats.routing.misroute : 0, failover: v.stats && v.stats.routing ? v.stats.routing.failover : 0, backup: list(v.def.backup).map(normNum).filter(Boolean), samples: v.stats && v.stats.routing ? v.stats.routing.samples : [],
         content: v.stats && v.stats.routing ? v.stats.routing.content : null, evidence: v.evidence || null,
         backup: list(v.def.backup).map(normNum).filter(Boolean), failover: v.stats && v.stats.routing ? v.stats.routing.failover || 0 : 0 })),
       expected: this.spec.clients ? this._expected(this.spec) : null,

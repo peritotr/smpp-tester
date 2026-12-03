@@ -158,7 +158,7 @@ test('duplicate DLR on purpose: same DLR again after the set delay, once, also a
   await sleep(2000);                                      // a duplicate must not get a duplicate of its own
   assert.equal(g.got.length, 40);
   for (const id of ids) { const x = texts.get(id); assert.equal(x.length, 2, id); assert.equal(x[0], x[1], 'identical text'); }
-  assert.equal(v.M.dupDlr, 40);
+  assert.equal(v.M.dupConf.exact, 40);
 });
 
 test('duplicate DLR share follows the setting; off by default', async t => {
@@ -170,5 +170,36 @@ test('duplicate DLR share follows the setting; off by default', async t => {
   assert.ok(await waitFor(() => v.D.pending === 0 && g.got.length >= 800, 8000));
   const extra = g.got.length - 800;
   assert.ok(extra > 120 && extra < 280, `about 25% duplicates: ${extra}`);
-  const w = new MockSmsc(); w.start({ port: freePort(), metricsPort: 0 }); assert.equal(w.o.dupDlrRate, 0); w.stop();
+  const w = new MockSmsc(); w.start({ port: freePort(), metricsPort: 0 }); assert.equal(w.o.dupShares.any, false); w.stop();
+});
+
+test('duplicate DLR variants: new done date (+1 min) and UNDELIV, chosen per message, never after a failed DLR', async t => {
+  const port = freePort();
+  const v = new MockSmsc(); v.start({ port, dlrDelay: 0, dupExactPct: 0, dupDonePct: 50, dupStatusPct: 50, dupDlrDelay: 100, metricsPort: 0 }); await once(v, 'listening');
+  t.after(() => v.stop());
+  const g = await gateway(port); t.after(() => g.destroy());
+  const by = new Map();
+  g.on('deliver_sm', p => { const k = p.receipted_message_id; (by.get(k) || by.set(k, []).get(k)).push({ txt: String(p.short_message.message), state: p.message_state }); });
+  await g.submitN(200);
+  assert.ok(await waitFor(() => v.D.pending === 0 && g.got.length >= 400, 8000), `got ${g.got.length}`);
+  assert.equal(g.got.length, 400, 'every message exactly one duplicate (50% + 50%)');
+  const f = (s, re) => (re.exec(s) || [])[1];
+  let done = 0, status = 0;
+  for (const [, [a, b]] of by) {
+    assert.equal(f(a.txt, /id:(\S+)/), f(b.txt, /id:(\S+)/)); assert.equal(f(a.txt, /submit date:(\d+)/), f(b.txt, /submit date:(\d+)/));
+    const da = f(a.txt, /done date:(\d+)/), db = f(b.txt, /done date:(\d+)/);
+    const toMs = s => Date.UTC(2000 + +s.slice(0, 2), +s.slice(2, 4) - 1, +s.slice(4, 6), +s.slice(6, 8), +s.slice(8, 10));
+    assert.equal(toMs(db) - toMs(da), 60000, 'done date one minute later');
+    if (/stat:UNDELIV/.test(b.txt)) { status++; assert.match(b.txt, /err:001/); assert.match(b.txt, /dlvrd:000/); assert.equal(b.state, 5); assert.match(a.txt, /stat:DELIVRD/); }
+    else { done++; assert.match(b.txt, /stat:DELIVRD err:000/); assert.equal(b.state, 2); }
+  }
+  assert.ok(done > 60 && status > 60, `done ${done} status ${status}`);
+  assert.deepEqual(v.M.dupConf, { exact: 0, done, status }); assert.deepEqual(v.M.dupSent, { exact: 0, done, status });
+
+  // A failed (UNDELIV) first DLR never gets the different-status duplicate
+  const p2 = freePort(), w = new MockSmsc(); w.start({ port: p2, dlrDelay: 0, failRate: 1, dupStatusPct: 100, dupDlrDelay: 50, metricsPort: 0 }); await once(w, 'listening');
+  t.after(() => w.stop());
+  const g2 = await gateway(p2); t.after(() => g2.destroy());
+  await g2.submitN(30); assert.ok(await waitFor(() => w.D.pending === 0 && g2.got.length >= 30, 5000)); await sleep(300);
+  assert.equal(g2.got.length, 30);
 });

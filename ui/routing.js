@@ -2,9 +2,9 @@
 (() => {
   const MAX = 4;
   const fmtN = n => n == null || isNaN(n) ? '—' : Math.round(n).toLocaleString(I18N.locale);
-  const VCOLS = [['name', 'w-m'], ['port', 'w-s', 'number'], ['systemId', 'w-m'], ['password', 'w-m', 'password'], ['prefixes', 'w-m'], ['backup', 'w-m'], ['respDelay', 'w-s', 'number'], ['dlrDelay', 'w-s', 'number'], ['failPct', 'w-s', 'number'], ['maxTps', 'w-s', 'number'], ['dupPct', 'w-s', 'number'], ['dupDelay', 'w-s', 'number']];
+  const VCOLS = [['name', 'w-m'], ['port', 'w-s', 'number'], ['systemId', 'w-m'], ['password', 'w-m', 'password'], ['prefixes', 'w-m'], ['backup', 'w-m'], ['respDelay', 'w-s', 'number'], ['dlrDelay', 'w-s', 'number'], ['failPct', 'w-s', 'number'], ['maxTps', 'w-s', 'number'], ['dupExact', 'w-s', 'number'], ['dupDone', 'w-s', 'number'], ['dupStatus', 'w-s', 'number'], ['dupDelay', 'w-s', 'number']];
   const CCOLS = [['name', 'w-m'], ['profile', 'w-m', 'profile'], ['host', 'w-m'], ['port', 'w-s', 'number'], ['systemId', 'w-m'], ['password', 'w-m', 'password'], ['dst', 'w-l'], ['sessions', 'w-s', 'number'], ['window', 'w-s', 'number'], ['tps', 'w-s', 'number']];
-  const newV = i => ({ name: 'Vendor ' + String.fromCharCode(65 + i), port: 2781 + i, systemId: 'vend' + String.fromCharCode(65 + i), password: 'test', prefixes: '', respDelay: 0, dlrDelay: 1000, failPct: 0, maxTps: 0, dupPct: 0, dupDelay: 5000 });
+  const newV = i => ({ name: 'Vendor ' + String.fromCharCode(65 + i), port: 2781 + i, systemId: 'vend' + String.fromCharCode(65 + i), password: 'test', prefixes: '', respDelay: 0, dlrDelay: 1000, failPct: 0, maxTps: 0, dupExact: 0, dupDone: 0, dupStatus: 0, dupDelay: 5000 });
   const newC = i => ({ name: 'Client ' + (i + 1), profile: '', host: val('host') || '', port: Number(val('port')) || 2775, systemId: '', password: '', dst: '', sessions: 4, window: 200, tps: 1000 });
 
   let F = null;
@@ -13,6 +13,8 @@
     vendors: [{ ...newV(0), prefixes: '9053' }, { ...newV(1), prefixes: '9054' }],
     clients: [{ ...newC(0), dst: '9053XXXXXXXX:70, 9054XXXXXXXX:30' }, { ...newC(1), dst: '9053XXXXXXXX:30, 9054XXXXXXXX:70' }],
   };
+  // 1.12.0 had one duplicate share: it is the exact-duplicate share now
+  for (const v of F.vendors) if (v.dupPct != null && v.dupExact == null) { v.dupExact = v.dupPct; delete v.dupPct; }
   // Client passwords are not kept in the browser: they come from the selected profile or are typed in for this session
   const save = () => { try { localStorage.setItem('routingForm', JSON.stringify({ ...F, clients: F.clients.map(c => ({ ...c, password: '' })) })); } catch {} };
   for (const id of ['rtName', 'rtDuration', 'rtRamp', 'rtDlrWait', 'rtText', 'rtDlr', 'rtRecord']) { if (F[id] != null) setVal(id, F[id]); $(id).addEventListener('change', () => { F[id] = val(id); save(); }); }
