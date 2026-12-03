@@ -74,7 +74,7 @@ const routing = new RoutingRun((file, onMsg) => {
   p.on('message', onMsg);
   return { post: m => up ? p.postMessage(m) : q.push(m), kill: () => p.kill(), onExit: f => p.on('exit', f) };
 });
-app.whenReady().then(() => { routing.evidenceDir = getReports().evidenceDir; routing.recordDir = path.join(app.getPath('userData'), 'records'); });
+app.whenReady().then(() => { routing.evidenceDir = getReports().evidenceDir; routing.recordDir = path.join(app.getPath('userData'), 'records'); routing.stateDir = app.getPath('userData'); });
 // Per-message records of a test as plain CSV
 ipcMain.handle('records:save', async (e, run, kind) => {
   const rec = require('./records'), dir = path.join(app.getPath('userData'), 'records');

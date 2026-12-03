@@ -119,7 +119,9 @@ class RoutingRun extends EventEmitter {
         v.proc.post({ type: 'start', opts: {
           port: Number(d.port), bindHost: d.bindHost || '0.0.0.0', systemId: String(d.systemId).trim(), password: d.password || '',
           respDelay: Number(d.respDelay) || 0, dlrDelay: Number(d.dlrDelay ?? 1000), failRate: Math.max(0, Math.min(1, (Number(d.failPct) || 0) / 100)),
-          maxTps: Number(d.maxTps) || 0, metricsPort: 0, metricsLog: false, stateDir: '', routing: routing(d),
+          maxTps: Number(d.maxTps) || 0, metricsPort: 0, metricsLog: false, routing: routing(d),
+          // Pending DLRs are kept on disk per port, so a vendor stopped and started again (or the app restarted) still sends them
+          stateDir: this.stateDir || '',
         } });
       })));
     } catch (e) { this._killVendors(); throw e; }

@@ -172,7 +172,7 @@ const routing = new RoutingRun((file, onMsg) => {
   p.on('message', onMsg);
   return { post: m => { if (p.connected) p.send(m); }, kill: () => p.kill(), onExit: f => p.on('exit', f) };
 });
-routing.evidenceDir = reports.evidenceDir; routing.recordDir = RECORDS_DIR;
+routing.evidenceDir = reports.evidenceDir; routing.recordDir = RECORDS_DIR; routing.stateDir = DATA_DIR;
 state.routing = { phase: 'idle' }; let routingTick = null;
 routing.on('phase', m => { state.routing = { ...m, reportId: m.phase === 'starting' ? null : state.routing.reportId }; broadcast('routing:phase', state.routing); });
 routing.on('tick', m => { routingTick = m; broadcast('routing:tick', m); });
