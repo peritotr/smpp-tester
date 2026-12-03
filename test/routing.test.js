@@ -163,3 +163,27 @@ test('per-message records: duplicate DLRs found per message, every submit and DL
   assert.equal(dup.length, R[0].duplicateIds);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('routing vendors keep pending DLRs on disk: stopped and started again, they still send them', async () => {
+  const smpp = require('smpp');
+  const va = freePort(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-state-'));
+  const r = new RoutingRun(spawn); r.stateDir = dir;
+  const spec = { vendors: [{ name: 'A', port: va, systemId: 'vendA', password: 'pw', prefixes: '9053', dlrDelay: 3000 }] };
+  const gw = () => new Promise((res, rej) => {
+    const s = smpp.connect({ url: `smpp://127.0.0.1:${va}`, auto_enquire_link_period: 0 }); s.on('error', () => {}); s.got = [];
+    s.on('deliver_sm', p => { s.got.push(p.receipted_message_id); s.send(p.response()); });
+    s.on('connect', () => s.bind_transceiver({ system_id: 'vendA', password: 'pw' }, p => p.command_status === 0 ? res(s) : rej(new Error('bind'))));
+  });
+  await r.startVendors(spec);
+  let g = await gw();
+  const ids = await Promise.all(Array.from({ length: 50 }, (_, i) => new Promise(res => g.submit_sm({ source_addr: 'T', destination_addr: '9053' + String(i).padStart(8, '0'), short_message: 'x', registered_delivery: 1 }, p => res(p.message_id)))));
+  assert.equal(g.got.length, 0, 'DLRs not due yet');
+  g.destroy(); r.stopVendors();                        // vendor process ends with 50 DLRs pending
+  assert.ok(fs.readdirSync(dir).some(f => f === `dlr-queue-${va}.log`), 'journal written');
+  await r.startVendors(spec);
+  g = await gw();
+  const end = Date.now() + 10000; while (g.got.length < 50 && Date.now() < end) await new Promise(res => setTimeout(res, 100));
+  g.destroy(); r.stopVendors();
+  assert.deepEqual([...new Set(g.got)].sort(), [...ids].sort(), 'every pending DLR sent after the restart, once');
+  assert.equal(g.got.length, 50);
+});

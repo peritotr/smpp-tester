@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.11.1
+
+- Routing test: the vendors now keep pending DLRs on disk, like the single vendor already did. A vendor stopped with *Stop vendors* (or the whole tester restarted) sends the DLRs it still owed once it is started again and the platform binds. Before, they were lost with the vendor process. *Stop vendor* on one vendor during a test was not affected: that only closes the port and the DLRs stay in memory
+
 ## 1.11.0
 
 - **Per-message records** (load test and routing test, on by default: *Record every submit and DLR*): one row per submit with the message_id from submit_sm_resp, and one row per DLR received with receipted_message_id (TLV and text `id:`), message_state, stat, err, submit/done date, addresses, session, UTC ms. Written gzipped in a background thread, so the send rate holds (20,000 TPS with DLRs on 2 vCPU)
