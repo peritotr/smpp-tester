@@ -137,3 +137,38 @@ test('metrics endpoint: counters, rates, latency, reset', async t => {
   assert.equal(json.submitted, 0); assert.equal(json.dlr.confirmed, 0); assert.deepEqual(json.dlr.rejectedByCode, {});
   assert.equal((await req(mport, 'GET', '/nope')).status, 404);
 });
+
+test('duplicate DLR on purpose: same DLR again after the set delay, once, also across a vendor restart', async t => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const port = freePort(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dup-'));
+  const opts = { port, dlrDelay: 0, dupDlrPct: 100, dupDlrDelay: 1500, metricsPort: 0, stateDir: dir };
+  let v = new MockSmsc(); v.start(opts); await once(v, 'listening');
+  let g = await gateway(port);
+  const texts = new Map(); const rec = gw => gw.on('deliver_sm', p => { const k = p.receipted_message_id; (texts.get(k) || texts.set(k, []).get(k)).push(String(p.short_message.message)); });
+  rec(g);
+  const ids = await g.submitN(40);
+  assert.ok(await waitFor(() => g.got.length >= 40, 5000));
+  assert.equal(g.got.length, 40, 'duplicates not yet due');
+  assert.ok(await waitFor(() => v.M.confirmed >= 40 && v.D.pending === 40, 5000), 'first DLRs confirmed, duplicates queued');
+  g.destroy(); v.stop();                                  // 40 duplicates pending, written to disk
+  v = new MockSmsc(); v.start(opts); await once(v, 'listening');
+  t.after(() => v.stop());
+  g = await gateway(port); rec(g); t.after(() => g.destroy());
+  assert.ok(await waitFor(() => g.got.length >= 40, 8000), `got ${g.got.length}`);
+  await sleep(2000);                                      // a duplicate must not get a duplicate of its own
+  assert.equal(g.got.length, 40);
+  for (const id of ids) { const x = texts.get(id); assert.equal(x.length, 2, id); assert.equal(x[0], x[1], 'identical text'); }
+  assert.equal(v.M.dupDlr, 40);
+});
+
+test('duplicate DLR share follows the setting; off by default', async t => {
+  const port = freePort();
+  const v = new MockSmsc(); v.start({ port, dlrDelay: 0, dupDlrPct: 25, dupDlrDelay: 100, metricsPort: 0 }); await once(v, 'listening');
+  t.after(() => v.stop());
+  const g = await gateway(port); t.after(() => g.destroy());
+  await g.submitN(800);
+  assert.ok(await waitFor(() => v.D.pending === 0 && g.got.length >= 800, 8000));
+  const extra = g.got.length - 800;
+  assert.ok(extra > 120 && extra < 280, `about 25% duplicates: ${extra}`);
+  const w = new MockSmsc(); w.start({ port: freePort(), metricsPort: 0 }); assert.equal(w.o.dupDlrRate, 0); w.stop();
+});

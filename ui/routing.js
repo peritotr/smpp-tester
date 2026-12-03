@@ -2,9 +2,9 @@
 (() => {
   const MAX = 4;
   const fmtN = n => n == null || isNaN(n) ? '—' : Math.round(n).toLocaleString(I18N.locale);
-  const VCOLS = [['name', 'w-m'], ['port', 'w-s', 'number'], ['systemId', 'w-m'], ['password', 'w-m', 'password'], ['prefixes', 'w-m'], ['backup', 'w-m'], ['respDelay', 'w-s', 'number'], ['dlrDelay', 'w-s', 'number'], ['failPct', 'w-s', 'number'], ['maxTps', 'w-s', 'number']];
+  const VCOLS = [['name', 'w-m'], ['port', 'w-s', 'number'], ['systemId', 'w-m'], ['password', 'w-m', 'password'], ['prefixes', 'w-m'], ['backup', 'w-m'], ['respDelay', 'w-s', 'number'], ['dlrDelay', 'w-s', 'number'], ['failPct', 'w-s', 'number'], ['maxTps', 'w-s', 'number'], ['dupPct', 'w-s', 'number'], ['dupDelay', 'w-s', 'number']];
   const CCOLS = [['name', 'w-m'], ['profile', 'w-m', 'profile'], ['host', 'w-m'], ['port', 'w-s', 'number'], ['systemId', 'w-m'], ['password', 'w-m', 'password'], ['dst', 'w-l'], ['sessions', 'w-s', 'number'], ['window', 'w-s', 'number'], ['tps', 'w-s', 'number']];
-  const newV = i => ({ name: 'Vendor ' + String.fromCharCode(65 + i), port: 2781 + i, systemId: 'vend' + String.fromCharCode(65 + i), password: 'test', prefixes: '', respDelay: 0, dlrDelay: 1000, failPct: 0, maxTps: 0 });
+  const newV = i => ({ name: 'Vendor ' + String.fromCharCode(65 + i), port: 2781 + i, systemId: 'vend' + String.fromCharCode(65 + i), password: 'test', prefixes: '', respDelay: 0, dlrDelay: 1000, failPct: 0, maxTps: 0, dupPct: 0, dupDelay: 5000 });
   const newC = i => ({ name: 'Client ' + (i + 1), profile: '', host: val('host') || '', port: Number(val('port')) || 2775, systemId: '', password: '', dst: '', sessions: 4, window: 200, tps: 1000 });
 
   let F = null;

@@ -19,14 +19,14 @@ const enc = encodeURIComponent, dec = decodeURIComponent;
 
 function parseLine(line) {
   const f = line.split('\t');
-  if (f[0] === 'B' && f.length >= 14) return { k: f[1], sid: dec(f[2]), created: Number(f[3]), due: Number(f[4]), n: Number(f[5]), id: dec(f[6]), src: dec(f[7]), srcTon: Number(f[8]), srcNpi: Number(f[9]), dst: dec(f[10]), dstTon: Number(f[11]), dstNpi: Number(f[12]), fail: f[13] === '1' };
+  if (f[0] === 'B' && f.length >= 14) return { k: f[1], sid: dec(f[2]), created: Number(f[3]), due: Number(f[4]), n: Number(f[5]), id: dec(f[6]), src: dec(f[7]), srcTon: Number(f[8]), srcNpi: Number(f[9]), dst: dec(f[10]), dstTon: Number(f[11]), dstNpi: Number(f[12]), fail: f[13] === '1', done: Number(f[14]) || 0, dup: f[15] === '1' };
   if (f[0] === 'A' && f.length >= 8) return { k: f[1], sid: dec(f[2]), created: Number(f[3]), due: Number(f[4]), n: Number(f[5]), id: dec(f[6]), body: Buffer.from(f[7], 'base64') };
   return null;
 }
 
 function line(r) {
   if (r.body) return `A\t${r.k}\t${enc(r.sid)}\t${r.created}\t${r.due}\t${r.n}\t${enc(r.id)}\t${r.body.toString('base64')}\n`;
-  return `B\t${r.k}\t${enc(r.sid)}\t${r.created}\t${Math.round(r.due)}\t${r.n}\t${enc(r.id)}\t${enc(r.src)}\t${r.srcTon}\t${r.srcNpi}\t${enc(r.dst)}\t${r.dstTon}\t${r.dstNpi}\t${r.fail ? 1 : 0}\n`;
+  return `B\t${r.k}\t${enc(r.sid)}\t${r.created}\t${Math.round(r.due)}\t${r.n}\t${enc(r.id)}\t${enc(r.src)}\t${r.srcTon}\t${r.srcNpi}\t${enc(r.dst)}\t${r.dstTon}\t${r.dstNpi}\t${r.fail ? 1 : 0}\t${Math.round(r.done || 0)}\t${r.dup ? 1 : 0}\n`;
 }
 
 // Live records in creation order. Reads in chunks so a large file never becomes one giant string.

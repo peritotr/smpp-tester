@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.12.0
+
+- **Duplicate DLRs on purpose**: new vendor settings *Duplicate DLR %* and *Duplicate after (ms)*, in the vendor panel and per vendor in the routing test (off by default). After a DLR is confirmed, that share of messages gets the same DLR again (same id, stat and dates) after the set delay. The duplicate goes through the normal DLR queue: it waits for a bind, is retried and is kept on disk across a vendor restart. A duplicate never gets a duplicate of its own. The vendor panel, `/metrics` (`dlr.duplicatesSent`) and the routing report show how many were sent
+
 ## 1.11.1
 
 - Routing test: the vendors now keep pending DLRs on disk, like the single vendor already did. A vendor stopped with *Stop vendors* (or the whole tester restarted) sends the DLRs it still owed once it is started again and the platform binds. Before, they were lost with the vendor process. *Stop vendor* on one vendor during a test was not affected: that only closes the port and the DLRs stay in memory

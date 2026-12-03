@@ -31,6 +31,12 @@
     'Bind rejected: {status}': 'Bind reddedildi: {status}', 'Host is empty': 'Host boş', 'Not bound': 'Bağlı değil', 'Socket write error': 'Soket yazma hatası',
     // ---- Vendor ----
     'Vendor (built-in SMSC)': 'Vendor (dahili SMSC)',
+    'Duplicate DLR %': 'Mükerrer DLR %', 'Duplicate after (ms)': 'Mükerrer gecikmesi (ms)',
+    'Duplicate DLRs sent on purpose: {n}': 'Bilerek gönderilen mükerrer DLR: {n}',
+    'How long after the first DLR is confirmed the duplicate is sent': 'İlk DLR onaylandıktan ne kadar sonra mükerrerin gönderileceği',
+    'Share of messages that get a second, identical DLR after the first one is confirmed (duplicate DLR test)': 'İlk DLR onaylandıktan sonra ikinci, aynı DLR\'ı alacak mesajların oranı (mükerrer DLR testi)',
+    'Test scenario: this share of messages gets a second, identical DLR (same id, stat and dates) after the first one is confirmed, to see whether your platform bills or forwards it twice. 0 = off.': 'Test senaryosu: bu oranda mesaj, ilk DLR onaylandıktan sonra ikinci, aynı DLR\'ı alır (aynı id, stat ve tarihler); platformunuzun bunu iki kez faturalayıp faturalamadığını ya da iletip iletmediğini görmek için. 0 = kapalı.',
+    '{p}% duplicate DLRs after {ms} ms ({n} sent)': '%{p} mükerrer DLR, {ms} ms sonra ({n} gönderildi)',
     'Reuse message_id every': 'message_id tekrarı (her N)', 'message_id reused every {n}': 'message_id her {n} mesajda tekrar',
     'Test scenario: the vendor hands out the same short message_ids again every N messages, to see how your platform copes with reused ids. 0 = off: every id is unique, also across restarts.':
       "Test senaryosu: vendor her N mesajda aynı kısa message_id'leri yeniden verir; platformunun tekrar eden id'lerle nasıl başa çıktığını görmek için. 0 = kapalı: her id benzersizdir, yeniden başlatmalarda da.",

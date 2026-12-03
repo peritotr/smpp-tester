@@ -41,7 +41,7 @@ class RoutingRun extends EventEmitter {
     return { V, C };
   }
   // Same vendor settings → the running vendors can be reused (the platform stays bound to them)
-  _vkey(V) { return JSON.stringify(V.map(v => [Number(v.port), String(v.systemId).trim(), v.password || '', v.bindHost || '0.0.0.0', Number(v.respDelay) || 0, Number(v.dlrDelay ?? 1000), Number(v.failPct) || 0, Number(v.maxTps) || 0, v.name || ''])); }
+  _vkey(V) { return JSON.stringify(V.map(v => [Number(v.port), String(v.systemId).trim(), v.password || '', v.bindHost || '0.0.0.0', Number(v.respDelay) || 0, Number(v.dlrDelay ?? 1000), Number(v.failPct) || 0, Number(v.maxTps) || 0, Number(v.dupPct) || 0, Number(v.dupDelay ?? 5000), v.name || ''])); }
   get vendorsUp() { return !!(this.vendors && this.vendors.length && this.vendors.every(v => v.proc)); }
 
   // Start the vendors on their own, so the platform can bind to them before the test (and stay bound between tests)
@@ -119,7 +119,7 @@ class RoutingRun extends EventEmitter {
         v.proc.post({ type: 'start', opts: {
           port: Number(d.port), bindHost: d.bindHost || '0.0.0.0', systemId: String(d.systemId).trim(), password: d.password || '',
           respDelay: Number(d.respDelay) || 0, dlrDelay: Number(d.dlrDelay ?? 1000), failRate: Math.max(0, Math.min(1, (Number(d.failPct) || 0) / 100)),
-          maxTps: Number(d.maxTps) || 0, metricsPort: 0, metricsLog: false, routing: routing(d),
+          maxTps: Number(d.maxTps) || 0, dupDlrPct: Number(d.dupPct) || 0, dupDlrDelay: Number(d.dupDelay ?? 5000), metricsPort: 0, metricsLog: false, routing: routing(d),
           // Pending DLRs are kept on disk per port, so a vendor stopped and started again (or the app restarted) still sends them
           stateDir: this.stateDir || '',
         } });
@@ -314,7 +314,7 @@ class RoutingRun extends EventEmitter {
       version: 1, kind: 'routing', name: S.name || '', createdAt: Date.now(), startedAt: this.startedAt, endedAt: Date.now(),
       test: { duration: S.duration, ramp: S.ramp, dlr: S.dlr !== false, dlrWait: S.dlrWait, respTimeout: S.respTimeout, text: S.text, encoding: S.encoding },
       vendors: vendors.map(v => ({ name: v.name, port: Number(v.def.port), systemId: v.def.systemId, expect: v.expect, respDelay: Number(v.def.respDelay) || 0, dlrDelay: Number(v.def.dlrDelay ?? 1000),
-        failPct: Number(v.def.failPct) || 0, maxTps: Number(v.def.maxTps) || 0,
+        failPct: Number(v.def.failPct) || 0, maxTps: Number(v.def.maxTps) || 0, dupPct: Number(v.def.dupPct) || 0, dupDelay: Number(v.def.dupDelay ?? 5000), dupSent: v.stats ? v.stats.dlrDuplicates || 0 : 0,
         received: v.stats ? v.stats.e2e.n : 0, dup: v.stats ? v.stats.e2e.dup : 0, e2e: v.stats ? v.stats.e2e.total : null,
         misroute: v.stats && v.stats.routing ? v.stats.routing.misroute : 0, samples: v.stats && v.stats.routing ? v.stats.routing.samples : [],
         content: v.stats && v.stats.routing ? v.stats.routing.content : null, evidence: v.evidence || null,
