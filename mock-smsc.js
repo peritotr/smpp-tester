@@ -22,13 +22,20 @@ const KEEP = 1000; // incoming messages kept for the "Vendor messages" list
 const TAG = /#T(\d{13})(\d{7})/;
 // Numbers and prefixes compared as digits only, without a leading 00 or +: "+90 532…", "0090532…" and "90532…" match
 const normNum = v => String(v || '').replace(/\D/g, '').replace(/^00/, '');
+// Duplicate DLR shares (0..1) per variant; dupDlrPct is the 1.12.0 name for the exact variant
+function dupShares(o) {
+  const p = v => Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+  let exact = p(o.dupExactPct ?? o.dupDlrPct), done = p(o.dupDonePct), status = p(o.dupStatusPct);
+  const sum = exact + done + status; if (sum > 1) { exact /= sum; done /= sum; status /= sum; }
+  return { exact, done, status, any: sum > 0 };
+}
 const routingOpts = r => r ? {
   prefixes: [...new Set((r.prefixes || []).map(normNum).filter(Boolean))].sort((a, b) => b.length - a.length),
   expect: new Set((r.expect || []).map(normNum).filter(Boolean)),
   backup: new Set((r.backup || []).map(normNum).filter(Boolean)),   // prefixes this vendor takes over when their vendor is down
   // What the clients sent: the text before the marker and its data_coding, to check the platform left them alone
   text: r.text == null ? null : String(r.text), dcs: r.dcs == null ? null : Number(r.dcs),
-  evidence: r.evidence || null, name: r.name || '',
+  evidence: r.evidence || null, dupFile: r.dupFile || null, name: r.name || '',
 } : null;
 const csvq = v => { v = String(v ?? ''); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 const iso = ms => new Date(ms).toISOString();
@@ -78,7 +85,7 @@ const num = (v, d) => { const n = Number(v); return v === '' || v == null || !Nu
 class MockSmsc extends EventEmitter {
   constructor() {
     super();
-    this.server = null; this.conns = new Set(); this.idc = 0; this.idPrefix = idPrefix();
+    this.server = null; this.conns = new Set(); this.connSeq = 0; this.idc = 0; this.idPrefix = idPrefix();
     this.stats = { rx: 0, throttled: 0, dlrSent: 0, binds: 0 };
     this.seq = 1; this.o = { dlrRedelivery: false, dlrDelaySample: () => 0 }; this._dlrInit();
     this.resetE2e(); this.clearMsgs(); this.resetMetrics();
@@ -118,17 +125,27 @@ class MockSmsc extends EventEmitter {
     try { fs.mkdirSync(path.dirname(R.evidence), { recursive: true }); fs.writeFileSync(R.evidence, zlib.gzipSync('vendor,client,prefix,destination,source,vendor_message_id,marker,submitted_utc,received_utc,e2e_ms,data_coding,marker_ok,text_ok,data_coding_ok,duplicate\n')); }
     catch (e) { this.emit('log', { text: 'Evidence file not written: ' + e.message }); return; }
     this.ev = { file: R.evidence, buf: [], rows: 0, chain: Promise.resolve() };
-    this.evTimer = setInterval(() => this._evFlush(), 1000);
+    // Duplicate DLRs sent on purpose, one row each once confirmed
+    if (R.dupFile) try { fs.writeFileSync(R.dupFile, zlib.gzipSync('vendor,message_id,variant,original_stat,original_err,original_done_date,duplicate_stat,duplicate_err,duplicate_done_date,sent_utc,confirmed_utc,system_id,session\n')); this.dv = { file: R.dupFile, buf: [], rows: 0, chain: Promise.resolve() }; }
+    catch (e) { this.emit('log', { text: 'Duplicate DLR file not written: ' + e.message }); }
+    this.evTimer = setInterval(() => { this._evFlush(this.ev); this._evFlush(this.dv); }, 1000);
   }
-  _evFlush() {
-    const ev = this.ev; if (!ev || !ev.buf.length) return ev ? ev.chain : Promise.resolve();
+  _evFlush(ev) {
+    if (!ev || !ev.buf.length) return ev ? ev.chain : Promise.resolve();
     const chunk = ev.buf.join(''); ev.buf = [];
     ev.chain = ev.chain.then(() => new Promise(res => zlib.gzip(chunk, (e, gz) => { if (e) return res(); fs.appendFile(ev.file, gz, () => res()); })));
     return ev.chain;
   }
-  // Wait for everything written so far, then stop writing (the report links the file)
-  async evidenceClose() { const ev = this.ev; if (!ev) return null; clearInterval(this.evTimer); await this._evFlush(); this.ev = null; return { file: ev.file, rows: ev.rows }; }
-  _evClose() { const ev = this.ev; if (!ev) return; clearInterval(this.evTimer); if (ev.buf.length) try { fs.appendFileSync(ev.file, zlib.gzipSync(ev.buf.join(''))); } catch {} this.ev = null; }
+  // Wait for everything written so far, then stop writing (the report links the files)
+  async evidenceClose() {
+    const ev = this.ev, dv = this.dv; if (!ev) return null; clearInterval(this.evTimer);
+    await Promise.all([this._evFlush(ev), this._evFlush(dv)]); this.ev = null; this.dv = null;
+    return { file: ev.file, rows: ev.rows, dupFile: dv ? dv.file : null, dupRows: dv ? dv.rows : 0 };
+  }
+  _evClose() {
+    clearInterval(this.evTimer);
+    for (const k of ['ev', 'dv']) { const ev = this[k]; if (!ev) continue; if (ev.buf.length) try { fs.appendFileSync(ev.file, zlib.gzipSync(ev.buf.join(''))); } catch {} this[k] = null; }
+  }
   resetE2e() { this.e2e = { n: 0, dup: 0, hist: new Hist(), sec: new Hist(), seen: new Set() }; this._rtReset(); }
 
   start(opts = {}) {
@@ -142,9 +159,12 @@ class MockSmsc extends EventEmitter {
       dlrDelayMode: ['fixed', 'uniform', 'normal', 'exponential'].includes(opts.dlrDelayMode) ? opts.dlrDelayMode : 'fixed',
       dlrDelaySpread: Math.max(0, num(opts.dlrDelaySpread, 0)),
       failRate: Math.max(0, Math.min(1, Number(opts.failRate || 0))),
-      // Test scenario: after a DLR is confirmed, send the same DLR again (same id, stat and dates) for this share of
-      // messages, dupDlrDelay ms later. Off by default
-      dupDlrRate: Math.max(0, Math.min(1, Number(opts.dupDlrPct || 0) / 100)),
+      // Test scenario: after a DLR is confirmed, a share of messages gets a second DLR dupDlrDelay ms later (off by
+      // default). One duplicate per message at most, chosen by these shares (their sum is capped at 100%):
+      //   exact  - the same DLR again (same id, stat, err and dates)
+      //   done   - same id, stat and err, done date one minute later (the done date has minute resolution)
+      //   status - same id, stat UNDELIV / err 001 / message_state 5, done date one minute later; only after a DELIVRD
+      dupShares: dupShares(opts),
       dupDlrDelayMs: Math.max(0, num(opts.dupDlrDelay, 5000)),
       maxTps: Math.max(0, Number(opts.maxTps || 0)),          // 0 = unlimited
       respDelay: Math.max(0, Number(opts.respDelay || 0)),
@@ -212,7 +232,7 @@ class MockSmsc extends EventEmitter {
     const r = this.sec.resp.summary(); this.sec.resp = new Hist();
     this.emit('stats', { ...this.stats, msgTotal: this.msgTotal, conns: [...this.conns].filter(c => c.bound).length,
       dlrPending: D.pending, dlrPendingBySid: bySid, dlrRetryWaiting: retryWaiting,
-      dlrRedelivered: M.redelivered, dlrDuplicates: M.dupDlr, dlrExpired: M.expired, dlrDropped: M.dropped, dlrRetried: M.retried,
+      dlrRedelivered: M.redelivered, dlrDuplicates: { sent: { ...M.dupSent }, confirmed: { ...M.dupConf } }, dlrExpired: M.expired, dlrDropped: M.dropped, dlrRetried: M.retried,
       dlrRejected: Object.values(M.rejectedByCode).reduce((a, b) => a + b, 0), dlrPermanentFailed: M.permanentFailed,
       submitRespP99: r.p99 ?? null,
       respQueue: (this.respQ || []).length - (this.respHead || 0),
@@ -224,7 +244,7 @@ class MockSmsc extends EventEmitter {
 
   _onConn(sock) {
     sock.setNoDelay(true);
-    const c = { sock, bound: false, rx: false, buf: Buffer.alloc(0), hi: [], hiT: [], lo: [], loBytes: 0, inflight: new Map(), tok: 0, tokAt: 0, rxT: 0 };
+    const c = { id: ++this.connSeq, sock, bound: false, rx: false, buf: Buffer.alloc(0), hi: [], hiT: [], lo: [], loBytes: 0, inflight: new Map(), tok: 0, tokAt: 0, rxT: 0 };
     this.conns.add(c);
     sock.on('data', d => { c.rxT = performance.now(); c.buf = c.buf.length ? Buffer.concat([c.buf, d]) : d; this._parse(c); });
     sock.on('error', () => {});
@@ -478,21 +498,36 @@ class MockSmsc extends EventEmitter {
     if (this.journal) this.journal.remove(r.k);
     if (why === 'ok' || why === 'redelivered') {
       this.M.confirmed++; this.win.confirmed++; if (why === 'redelivered') this.M.redelivered++;
-      if (r.dup) this.M.dupDlr++;
-      else if (this.o.dupDlrRate && Math.random() < this.o.dupDlrRate) this._dlrDup(r);
+      if (r.dup) { this.M.dupConf[r.dup]++; this._dupRow(r); }
+      else if (this.o.dupShares.any) {
+        const S = this.o.dupShares, x = Math.random();
+        const v = x < S.exact ? 'exact' : x < S.exact + S.done ? 'done' : x < S.exact + S.done + S.status ? 'status' : null;
+        if (v && !(v === 'status' && r.fail)) this._dlrDup(r, v);
+      }
     }
     else this._count(why, reason);
   }
 
   // The deliberate second DLR: a byte-for-byte copy of a confirmed one, queued like any DLR (held while the system_id
   // has no bind, kept on disk, retried), so it can also arrive after a vendor restart
-  _dlrDup(r) {
+  _dlrDup(r, v) {
     const D = this.D; if (D.pending >= this.o.maxPendingDlr) return;
-    const n = D.n++, now = Date.now();
-    const d = { ...r, k: this.idPrefix + '.' + n.toString(36), n, due: now + this.o.dupDlrDelayMs, done: r.done || r.due, dup: true, held: false, fails: 0, nextAt: 0, attempts: 0, c: null, gone: false };
+    const n = D.n++, now = Date.now(), done0 = r.done || r.due;
+    const d = { ...r, k: this.idPrefix + '.' + n.toString(36), n, due: now + this.o.dupDlrDelayMs, dup: v, held: false, fails: 0, nextAt: 0, attempts: 0, c: null, gone: false, sentAt: 0, firstSent: 0,
+      done: v === 'exact' ? done0 : done0 + 60000, fail: v === 'status' ? true : r.fail };
     D.pending++; this._sid(d.sid).pending++;
     if (this.journal) this.journal.add(d);
     D.delay.push(d);
+  }
+
+  // One row per confirmed duplicate in the routing test's duplicate-DLR file (next to the evidence file). The first
+  // DLR is derived from the variant: exact = same; done = done date a minute earlier; status = DELIVRD/000, a minute earlier
+  _dupRow(r) {
+    const dv = this.dv; if (!dv) return;
+    const oFail = r.dup === 'status' ? false : r.fail, oDone = r.dup === 'exact' ? r.done : r.done - 60000;
+    const st = f => f ? ['UNDELIV', '001'] : ['DELIVRD', '000'];
+    dv.buf.push([this.o.routing.name || '', r.id, r.dup, ...st(oFail), ymdhm(oDone), ...st(r.fail), ymdhm(r.done), r.firstSent ? iso(r.firstSent) : '', iso(Date.now()), r.sid, r.connId || ''].map(csvq).join(',') + '\n');
+    dv.rows++;
   }
 
   // Not confirmed: a transient error or no deliver_sm_resp in time. Retried after an exponential back-off with jitter
@@ -531,6 +566,7 @@ class MockSmsc extends EventEmitter {
   _dlrSend(c, r, now) {
     const seq = this.seq++; if (this.seq > 0x7ffffff0) this.seq = 1;
     r.c = c; r.sentAt = now; r.attempts++;
+    if (r.dup) { if (!r.firstSent) { r.firstSent = Date.now(); this.M.dupSent[r.dup]++; } r.connId = c.id; }
     c.inflight.set(seq, r);
     this._writeLo(c, this._dlrPdu(r, seq)); this.stats.dlrSent++; this.M.dlrSent++; this.win.dlrSent++;
   }
@@ -632,7 +668,7 @@ class MockSmsc extends EventEmitter {
   // Counters since the last reset (resettable over HTTP), plus a window for rates and the periodic log line
   resetMetrics() {
     const prev = this.M;
-    this.M = { since: Date.now(), submitted: 0, throttled: 0, dlrSent: 0, confirmed: 0, redelivered: 0, retried: 0, timeouts: 0, dupDlr: 0,
+    this.M = { since: Date.now(), submitted: 0, throttled: 0, dlrSent: 0, confirmed: 0, redelivered: 0, retried: 0, timeouts: 0, dupSent: { exact: 0, done: 0, status: 0 }, dupConf: { exact: 0, done: 0, status: 0 },
       rejectedByCode: {}, permanentFailed: 0, dropped: 0, dropReasons: {}, expired: 0, resp: new Hist() };
     this.win = this._newWin(); this.sec = { resp: new Hist() };
     this.cpu = { at: performance.now(), usage: process.cpuUsage() };
@@ -661,7 +697,7 @@ class MockSmsc extends EventEmitter {
       submitResp: pct(M.resp),                                    // ms, request read → response written, since reset
       submitted: M.submitted, throttled: M.throttled,
       rates: { windowSeconds: +secs.toFixed(1), submitTps: Math.round(w.submitted / secs), dlrSentTps: Math.round(w.dlrSent / secs), dlrConfirmedTps: Math.round(w.confirmed / secs), dlrRejectedTps: Math.round(w.rejected / secs), submitResp: pct(w.resp) },
-      dlr: { ...this._depth(), sent: M.dlrSent, confirmed: M.confirmed, redelivered: M.redelivered, duplicatesSent: M.dupDlr, retried: M.retried, timeouts: M.timeouts,
+      dlr: { ...this._depth(), sent: M.dlrSent, confirmed: M.confirmed, redelivered: M.redelivered, duplicates: { sent: { ...M.dupSent }, confirmed: { ...M.dupConf } }, retried: M.retried, timeouts: M.timeouts,
         rejectedByCode: { ...M.rejectedByCode }, permanentFailed: M.permanentFailed, dropped: M.dropped, dropReasons: { ...M.dropReasons }, expired: M.expired },
       process: { cpuPct: +cpuPct.toFixed(1), heapMB: Math.round(mem.heapUsed / 1048576), rssMB: Math.round(mem.rss / 1048576),
         eventLoopDelayP99Ms: this.loopDelay ? +(this.loopDelay.percentile(99) / 1e6).toFixed(2) : null },

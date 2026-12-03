@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.13.0
+
+- **Duplicate DLR variants.** The single *Duplicate DLR %* is now three shares per vendor: *exact* (1.12.0 behaviour), *new done date* (same id, stat and err; done date one minute later, since the SMPP done date has minute resolution) and *UNDELIV* (same id, stat UNDELIV, err 001, message_state 5, done date one minute later; only for messages whose first DLR was DELIVRD). *Duplicate after (ms)* is shared. One message gets at most one duplicate; the shares may add up to 100% at most. Delivery is as in 1.12.0: normal DLR queue, waits for a bind, retried, kept on disk across a vendor stop/restart. A 1.12.0 *Duplicate DLR %* setting becomes the exact share
+- The settings are visible before and after the run: the vendor start line in the events (e.g. `DLR after 10000 ms, dup exact 1% / done+1m 1% / UNDELIV 1% after 30000 ms`) and the vendor's *Behaviour* in the report
+- Vendor table in the routing report: *Duplicate DLRs sent / confirmed* per variant, and a **Duplicate DLRs ↓** CSV per vendor: message_id, variant, original and duplicate stat / err / done date, sent and confirmed UTC, system_id, session. The old *Duplicates* column (the same submit received twice) is now called *Duplicate submits*; a *Failover* column shows the messages a vendor got for prefixes it is the backup for
+- Per-message records (client side): **Status changed after first DLR** and **Done date changed after first DLR**, in red when not 0; the duplicates CSV gets the done dates and both flags
+- `tools/mini-router.js`: `passVendorDups` forwards a vendor's second DLR for the same id to the customer
+
 ## 1.12.0
 
 - **Duplicate DLRs on purpose**: new vendor settings *Duplicate DLR %* and *Duplicate after (ms)*, in the vendor panel and per vendor in the routing test (off by default). After a DLR is confirmed, that share of messages gets the same DLR again (same id, stat and dates) after the set delay. The duplicate goes through the normal DLR queue: it waits for a bind, is retried and is kept on disk across a vendor restart. A duplicate never gets a duplicate of its own. The vendor panel, `/metrics` (`dlr.duplicatesSent`) and the routing report show how many were sent

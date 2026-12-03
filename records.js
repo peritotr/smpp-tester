@@ -10,7 +10,7 @@ const { Worker } = require('worker_threads');
 
 const SUBMIT_COLS = ['sent_utc', 'system_id', 'session', 'dest_addr', 'message_id', 'resp_utc', 'status', 'sequence'];
 const DLR_COLS = ['received_utc', 'system_id', 'session', 'receipted_message_id', 'text_id', 'message_state', 'stat', 'err', 'submit_date', 'done_date', 'source_addr', 'dest_addr', 'sequence'];
-const DUP_COLS = ['receipted_message_id', 'count', 'arrivals_utc', 'stats', 'sessions', 'system_id', 'submit_sent_utc', 'submit_dest_addr', 'submit_session'];
+const DUP_COLS = ['receipted_message_id', 'count', 'arrivals_utc', 'stats', 'done_dates', 'sessions', 'system_id', 'submit_sent_utc', 'submit_dest_addr', 'submit_session', 'status_changed', 'done_date_changed'];
 const MISSING_COLS = ['message_id', 'sent_utc', 'system_id', 'session', 'dest_addr'];
 const UNMATCHED_COLS = ['receipted_message_id', 'received_utc', 'stat', 'session', 'system_id'];
 const HEADERS = { submits: SUBMIT_COLS, dlrs: DLR_COLS, duplicates: DUP_COLS, missing: MISSING_COLS, unmatched: UNMATCHED_COLS };
@@ -91,22 +91,28 @@ async function summarize(dir, run, { dlr = true } = {}) {
     const id = raw && (findId(subs, raw) || raw);
     if (!id) continue;
     let e = seen.get(id);
-    if (!e) seen.set(id, e = { n: 0, at: [], stat: [], sess: [], sid: r[D('system_id')] });
-    e.n++; e.at.push(r[D('received_utc')]); e.stat.push(r[D('stat')] || r[D('message_state')]); e.sess.push(r[D('session')]);
+    if (!e) seen.set(id, e = { n: 0, at: [], stat: [], done: [], sess: [], sid: r[D('system_id')] });
+    e.n++; e.at.push(r[D('received_utc')]); e.stat.push(r[D('stat')] || r[D('message_state')]); e.done.push(r[D('done_date')] || ''); e.sess.push(r[D('session')]);
     if (e.n === 1 && !subs.has(id)) { unmatchedN++; unmatched.write([id, r[D('received_utc')], r[D('stat')], r[D('session')], r[D('system_id')]].map(csv).join(',') + '\n'); }
   }
   unmatched.end(); await new Promise(r => uw.on('close', r));
 
   const dupFile = path.join(dir, `${run}-duplicates.csv.gz`), dg = zlib.createGzip(), dw = fs.createWriteStream(dupFile); dg.pipe(dw);
-  let dupIds = 0, extra = 0; const examples = [];
+  // A later DLR for the same message with another stat, or another done date, than the first one
+  let dupIds = 0, extra = 0, statusChanged = 0, doneChanged = 0; const examples = [], changed = [];
   for (const [id, e] of seen) {
     if (e.n < 2) continue;
     dupIds++; extra += e.n - 1;
+    const sc = e.stat.some(x => x !== e.stat[0]), dc = e.done.some(x => x !== e.done[0]);
+    if (sc) statusChanged++; if (dc) doneChanged++;
     const s = subs.get(id) || [];
-    const row = [id, e.n, e.at.join(' | '), e.stat.join(' | '), e.sess.join(' | '), e.sid, s[0], s[3], s[2]];
+    const row = [id, e.n, e.at.join(' | '), e.stat.join(' | '), e.done.join(' | '), e.sess.join(' | '), e.sid, s[0], s[3], s[2], sc ? 1 : 0, dc ? 1 : 0];
     dg.write(row.map(csv).join(',') + '\n');
-    if (examples.length < 20) examples.push({ id, n: e.n, at: e.at, stat: e.stat, sess: e.sess, sent: s[0] || null, dst: s[3] || null });
+    const x = { id, n: e.n, at: e.at, stat: e.stat, done: e.done, sess: e.sess, sent: s[0] || null, dst: s[3] || null, statusChanged: sc, doneChanged: dc };
+    if (examples.length < 20) examples.push(x); else if ((sc || dc) && changed.length < 10) changed.push(x);
   }
+  // Messages whose status or done date changed are the ones to look at first: keep some among the examples
+  if (changed.length) examples.splice(Math.max(0, examples.length - changed.length), changed.length, ...changed);
   dg.end(); await new Promise(r => dw.on('close', r));
 
   const missFile = path.join(dir, `${run}-missing.csv.gz`), mg = zlib.createGzip(), mw = fs.createWriteStream(missFile); mg.pipe(mw);
@@ -114,7 +120,7 @@ async function summarize(dir, run, { dlr = true } = {}) {
   if (dlr) for (const [id, s] of subs) if (!seen.has(id)) { missing++; mg.write([id, s[0], s[1], s[2], s[3]].map(csv).join(',') + '\n'); }
   mg.end(); await new Promise(r => mw.on('close', r));
 
-  return { run, submits, accepted, dlrs, uniqueDlrs: seen.size, duplicateIds: dupIds, extraDlrs: extra, missing, unmatched: unmatchedN, examples };
+  return { run, submits, accepted, dlrs, uniqueDlrs: seen.size, duplicateIds: dupIds, extraDlrs: extra, statusChanged, doneChanged, missing, unmatched: unmatchedN, examples };
 }
 
 // File list of a run for downloads: kind → files (submits/dlrs may be one per worker thread)

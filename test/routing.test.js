@@ -187,3 +187,33 @@ test('routing vendors keep pending DLRs on disk: stopped and started again, they
   assert.deepEqual([...new Set(g.got)].sort(), [...ids].sort(), 'every pending DLR sent after the restart, once');
   assert.equal(g.got.length, 50);
 });
+
+test('duplicate DLR variants through the platform: counted per variant at the vendor, status / done date changes found at the client', async () => {
+  const rp = freePort(), va = freePort(), vb = freePort(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-dupv-'));
+  const router = miniRouter({ port: rp, passVendorDups: true, routes: [{ prefix: '9053', to: `127.0.0.1:${va}:vendA:pw` }, { prefix: '9054', to: `127.0.0.1:${vb}:vendB:pw` }] });
+  const r = new RoutingRun(spawn); r.recordDir = dir; r.evidenceDir = dir;
+  const logs = []; r.on('phase', () => {});
+  const done = new Promise(res => r.on('done', res));
+  await assert.rejects(r.startVendors({ vendors: [{ name: 'A', port: va, systemId: 'vendA', prefixes: '9053', dupExact: 50, dupDone: 40, dupStatus: 20 }] }), /more than 100%/);
+  await r.start({ duration: 3, ramp: 0, dlr: true, dlrWait: 5, respTimeout: 5, text: 'Dup',
+    vendors: [{ name: 'A', port: va, systemId: 'vendA', password: 'pw', prefixes: '9053', dlrDelay: 100, dupExact: 10, dupDone: 10, dupStatus: 10, dupDelay: 300 },
+              { name: 'B', port: vb, systemId: 'vendB', password: 'pw', prefixes: '9054', dlrDelay: 100 }],
+    clients: [{ name: 'C1', host: '127.0.0.1', port: rp, systemId: 'c1', sessions: 2, window: 50, tps: 300, dst: '9053XXXXXXXX' }] });
+  const rep = await done; router.close();
+  const A = rep.vendors[0], S = A.dupStats, R = rep.clients[0].totals.records;
+  assert.deepEqual(A.dupSettings, { exact: 10, done: 10, status: 10, after: 300 });
+  assert.ok(S.confirmed.exact > 0 && S.confirmed.done > 0 && S.confirmed.status > 0, JSON.stringify(S));
+  assert.equal(rep.vendors[1].dupExport, null, 'no file for a vendor without duplicates');
+  const conf = S.confirmed.exact + S.confirmed.done + S.confirmed.status;
+  assert.equal(R.extraDlrs, conf, 'every confirmed duplicate reached the client');
+  assert.equal(R.statusChanged, S.confirmed.status);
+  assert.equal(R.doneChanged, S.confirmed.done + S.confirmed.status);
+  const rows = zlib.gunzipSync(fs.readFileSync(path.join(dir, A.dupExport.file))).toString().trim().split('\n');
+  assert.equal(rows[0], 'vendor,message_id,variant,original_stat,original_err,original_done_date,duplicate_stat,duplicate_err,duplicate_done_date,sent_utc,confirmed_utc,system_id,session');
+  assert.equal(rows.length - 1, conf); assert.equal(A.dupExport.rows, conf);
+  const st = rows.slice(1).map(l => l.split(',')).find(f => f[2] === 'status');
+  assert.deepEqual([st[3], st[4], st[6], st[7]], ['DELIVRD', '000', 'UNDELIV', '001']); assert.equal(st[0], 'A'); assert.equal(st[11], 'vendA');
+  assert.ok(Number(st[8]) > Number(st[5]), 'done date later');
+  assert.ok(rep.events.some(e => /dup exact 10% \/ done\+1m 10% \/ UNDELIV 10% after 300 ms/.test(e.p && e.p.dup || '')), 'settings in the events');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
