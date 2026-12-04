@@ -177,14 +177,14 @@ class LoadCluster extends EventEmitter {
   }
 
   _maybeDraining() {
-    if (this.drained || !this.shards.filter(s => s.live).every(s => s.phase === 'draining' || s.done)) return;
+    if (this.ended || this.drained || !this.shards.filter(s => s.live).every(s => s.phase === 'draining' || s.done)) return;
     this.drained = true; this.sendEnd = performance.now();
     this._event('sendEnd', 'Sending finished, waiting for responses and DLRs');
     this.emit('phase', { phase: 'draining', ...msg(this.test.dlr ? 'Waiting for responses and DLRs…' : 'Waiting for responses…') });
   }
 
   _shardGone(sh) {
-    if (!sh.live) return;
+    if (!sh.live || this.ended) return;
     sh.live = false; this._flushRows(true);
     if (this.started) this._event('worker', 'Worker {n} stopped early', { n: sh.i + 1 });
     this._maybeDraining(); this._maybeDone();
@@ -245,7 +245,11 @@ class LoadCluster extends EventEmitter {
     this.emit('phase', { phase: 'done', ...msg('Done') });
   }
 
+  // After the end (result sent, or no worker could bind) the workers are terminated: their exit must not restart
+  // the draining / done path, or the page would show "Waiting for responses…" forever after a failed bind
   _end() {
+    this.ended = true;
+    for (const s of this.shards || []) s.live = false;
     clearInterval(this.secTimer); this.secTimer = null; this.running = false;
     for (const s of this.shards || []) setTimeout(() => s.w.terminate(), 2000);
   }

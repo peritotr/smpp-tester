@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.1
+
+- Fix: a load test over several worker threads where no session could bind (for example a wrong or empty password) showed the error, then switched to *Waiting for responses and DLRs…* and stayed there, so the page looked stuck and a new test could not be started. The error now stays and a new test can start right away
+
 ## 1.13.0
 
 - **Duplicate DLR variants.** The single *Duplicate DLR %* is now three shares per vendor: *exact* (1.12.0 behaviour), *new done date* (same id, stat and err; done date one minute later, since the SMPP done date has minute resolution) and *UNDELIV* (same id, stat UNDELIV, err 001, message_state 5, done date one minute later; only for messages whose first DLR was DELIVRD). *Duplicate after (ms)* is shared. One message gets at most one duplicate; the shares may add up to 100% at most. Delivery is as in 1.12.0: normal DLR queue, waits for a bind, retried, kept on disk across a vendor stop/restart. A 1.12.0 *Duplicate DLR %* setting becomes the exact share

@@ -4,7 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PDU } = require('smpp/lib/pdu');
 const { LoadEngine } = require('../load-engine');
-const { workerCount } = require('../load-cluster');
+const { workerCount, LoadCluster } = require('../load-cluster');
+const { MockSmsc } = require('../mock-smsc');
+const once = (em, ev) => new Promise(r => em.once(ev, r));
 const { startVendor, runLoad, freePort, sleep } = require('./helpers');
 
 const BASE = { src: 'TEST', srcTon: 5, srcNpi: 0, dst: '4477009XXXXX', dstTon: 1, dstNpi: 1, text: 'Load test message', encoding: 'auto', dlr: true, dlrWait: 5, respTimeout: 5 };
@@ -59,4 +61,16 @@ test('DLR receiver binds: sending binds as transmitters, DLRs on the receivers',
   const T = r.done.totals;
   assert.equal(T.err, 0); assert.ok(T.ok > 1200);
   assert.equal(T.dlr, T.ok); assert.equal(T.dlrUnmatched, 0);
+});
+
+test('several workers, every bind rejected (e.g. empty password): one error, the page is not left waiting', async t => {
+  const port = freePort();
+  const v = new MockSmsc(); v.start({ port, systemId: 'vend', password: 'pw', metricsPort: 0 }); await once(v, 'listening');
+  t.after(() => v.stop());
+  const c = new LoadCluster(4); const phases = [];
+  c.on('phase', p => phases.push(p.phase));
+  await c.start({ host: '127.0.0.1', port, systemId: 'vend', password: '' }, { sessions: 8, window: 10, tps: 50, duration: 5, dlr: true, dlrWait: 3, src: 'T', dst: '4477XXXXXXXX', text: 'x' });
+  await sleep(4000);                                       // the workers are terminated 2 s after the end
+  assert.deepEqual(phases, ['binding', 'error']);
+  assert.equal(c.running, false, 'a new test can start');
 });
