@@ -85,3 +85,18 @@ test('window too small for the response time: rate held back, window advice with
   assert.ok(Math.abs(T2.steadyTps - 400) < 12, `steady ${T2.steadyTps}`);
   assert.ok(T2.avgTps < T2.steadyTps * 0.9, `average incl. ramp-up ${T2.avgTps}`);
 });
+
+test('a platform that keeps throttling does not keep the test running after its time: retries stop after the grace period', async () => {
+  // A router whose vendor never comes up answers every submit_sm with MSGQFUL (0x14)
+  const { miniRouter } = require('../tools/mini-router');
+  const port = freePort(), router = miniRouter({ port, routes: [{ prefix: '44', to: `127.0.0.1:${freePort()}:x:x` }] });
+  try {
+    const t0 = Date.now();
+    const r = await runLoad({ host: '127.0.0.1', port, bindMode: 'trx', connectTimeout: 2 },
+      { sessions: 1, window: 300, tps: 3000, duration: 2, retryGrace: 2, dlr: false, respTimeout: 3, src: 'T', dst: '4477XXXXXXXX', text: 'x' }, 30000);
+    const took = (Date.now() - t0) / 1000;
+    assert.ok(took < 12, `finished in ${took} s`);
+    assert.ok(r.done.totals.retryDropped > 0, 'messages left to retry are counted');
+    assert.ok(r.done.events.some(e => e.type === 'retryGiveUp'));
+  } finally { router.close(); }
+});

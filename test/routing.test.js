@@ -217,3 +217,22 @@ test('duplicate DLR variants through the platform: counted per variant at the ve
   assert.ok(rep.events.some(e => /dup exact 10% \/ done\+1m 10% \/ UNDELIV 10% after 300 ms/.test(e.p && e.p.dup || '')), 'settings in the events');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a client or vendor process that dies mid-test (e.g. out of memory) does not leave the test hanging', async () => {
+  const rp = freePort(), va = freePort(), vb = freePort();
+  const router = miniRouter({ port: rp, routes: [{ prefix: '9053', to: `127.0.0.1:${va}:vendA:pw` }, { prefix: '9054', to: `127.0.0.1:${vb}:vendB:pw` }] });
+  const procs = []; const sp = (file, onMsg) => { const h = spawn(file, onMsg); procs.push({ file, h }); return h; };
+  const r = new RoutingRun(sp);
+  const done = new Promise(res => r.on('done', res));
+  await r.start({ duration: 8, ramp: 0, dlr: true, dlrWait: 3, respTimeout: 5, text: 'Crash',
+    vendors: [{ name: 'A', port: va, systemId: 'vendA', password: 'pw', prefixes: '9053', dlrDelay: 100 }, { name: 'B', port: vb, systemId: 'vendB', password: 'pw', prefixes: '9054', dlrDelay: 100 }],
+    clients: [{ name: 'C1', host: '127.0.0.1', port: rp, systemId: 'c1', sessions: 1, window: 20, tps: 50, dst: '9053XXXXXXXX' },
+              { name: 'C2', host: '127.0.0.1', port: rp, systemId: 'c2', sessions: 1, window: 20, tps: 50, dst: '9054XXXXXXXX' }] });
+  await sleep(2000);
+  procs.find(p => p.file === 'load-worker.js').h.kill();  // stands in for a crash: the process just ends
+  procs.filter(p => p.file === 'mock-worker.js')[1].h.kill();
+  const rep = await Promise.race([done, sleep(60000).then(() => null)]); router.close();
+  assert.ok(rep, 'the test finished');  // client 2 keeps getting MSGQFUL for vendor B: it stops retrying after the grace period
+  assert.ok(rep.events.some(e => /The client process ended/.test(e.text || '')), 'client crash in the events');
+  assert.ok(rep.events.some(e => /B: the vendor process ended/.test(e.text || '')), 'vendor crash in the events');
+});

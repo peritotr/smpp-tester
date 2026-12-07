@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.2
+
+- Fix: when the platform kept answering with a throttle error (MSGQFUL / THROTTLED), a test kept retrying those messages after its time was over and never ended, so the page stayed on *Sending*. Retries now stop 15 s after the test time (`retryGrace`); the messages left are counted (`retryDropped`) and named in the events
+- Fix: in the routing test, a client or vendor process that ended unexpectedly (for example out of memory) left the test waiting for ever. That client now ends with an error, the vendor is reported in the events, and the test finishes
+- The test processes (load engine, vendors, worker threads) get a larger heap: half the machine's memory, 2–16 GB, or `SMPP_TESTER_HEAP_MB`. Node's default of about 4 GB ran out in long high-TPS runs. A crash because of memory is named as such ("it ran out of memory")
+
 ## 1.13.1
 
 - Fix: a load test over several worker threads where no session could bind (for example a wrong or empty password) showed the error, then switched to *Waiting for responses and DLRs…* and stayed there, so the page looked stuck and a new test could not be started. The error now stays and a new test can start right away
