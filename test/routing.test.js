@@ -9,7 +9,7 @@ const { miniRouter } = require('../tools/mini-router');
 const fs = require('fs');
 const os = require('os');
 const zlib = require('zlib');
-const { freePort } = require('./helpers');
+const { freePort, sleep } = require('./helpers');
 
 const spawn = (file, onMsg) => {
   const p = fork(path.join(__dirname, '..', file), [], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
