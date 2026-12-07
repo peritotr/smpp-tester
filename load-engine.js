@@ -47,6 +47,9 @@ class LoadEngine extends EventEmitter {
       respTimeout: Math.max(1, Number(t.respTimeout) || 10) * 1000,
       dlrWait: Math.max(0, Number(t.dlrWait ?? 10)) * 1000,
       retryThrottle: t.retryThrottle !== false,
+      // After the test time, throttled messages are retried for this long at most (s); a platform that keeps
+      // throttling would otherwise keep the test running for ever
+      retryGrace: Math.max(0, Number(t.retryGrace ?? 15)),
       dlr: !!t.dlr,
       // Test option: answer every Nth DLR with an error (e.g. 0x14 ESME_RMSGQFUL), like a gateway under pressure
       dlrRejectEvery: Math.max(0, Math.floor(Number(t.dlrRejectEvery) || 0)),
@@ -314,6 +317,14 @@ class LoadEngine extends EventEmitter {
     this.allow = Math.min(this.allow + rate * el / 1000, Math.max(1, rate * 0.2));
 
     const doneNew = (this.t.total && this.G.sent - this.G.retries >= this.t.total) || (this.t.duration && elapsed >= this.t.duration * 1000);
+    if (doneNew && this.retryQ && this.t.retryThrottle) {
+      if (!this.doneAt) this.doneAt = t;
+      else if (t - this.doneAt > this.t.retryGrace * 1000) {
+        this.G.retryDropped = (this.G.retryDropped || 0) + this.retryQ;
+        this._event('retryGiveUp', '{n} throttled messages were not retried: the test time was over and the platform was still throttling after {s} s', { n: this.retryQ, s: this.t.retryGrace });
+        this.retryQ = 0;
+      }
+    }
     if (doneNew && !this.retryQ) return this._finishSending();
 
     const n = this.sessions.length; let blocked = false;

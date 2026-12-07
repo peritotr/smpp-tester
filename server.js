@@ -9,6 +9,7 @@
 //   PUBLIC_IP     IP shown as the vendor address (optional; otherwise taken from the network interfaces)
 
 const http = require('http');
+const { heapArgs, heapMb, exitReason } = require('./heap');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -113,7 +114,7 @@ for (const ev of ['message', 'dlr', 'mo', 'progress']) client.on(ev, d => broadc
 let loadProc = null, loadSeries = [], loadTotals = null, loadReq = null, lastReportId = null;
 function getLoad() {
   if (loadProc) return loadProc;
-  const p = loadProc = fork(path.join(__dirname, 'load-worker.js'), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  const p = loadProc = fork(path.join(__dirname, 'load-worker.js'), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], execArgv: heapArgs() });
   p.on('message', m => {
     if (m.type === 'phase') state.load = { ...state.load, phase: m.phase, text: m.text, key: m.key, p: m.p };
     else if (m.type === 'tick') {
@@ -131,7 +132,7 @@ function getLoad() {
     }
     broadcast('load:' + m.type, m);
   });
-  p.on('exit', () => { if (loadProc === p) loadProc = null; if (state.load.phase !== 'done' && state.load.phase !== 'idle') { state.load = { phase: 'error', text: 'The load engine process exited', key: 'The load engine process exited' }; broadcast('load:phase', state.load); } });
+  p.on('exit', (code, sig) => { if (loadProc === p) loadProc = null; if (state.load.phase !== 'done' && state.load.phase !== 'idle' && state.load.phase !== 'error') { const why = exitReason(code, sig); console.log(`Load engine process ended: ${why}`); state.load = { phase: 'error', text: `The load engine process ended: ${why}`, key: 'The load engine process ended: {why}', p: { why } }; broadcast('load:phase', state.load); } });
   return p;
 }
 
@@ -141,7 +142,7 @@ function startMock(opts) {
   opts = { ...opts, stateDir: DATA_DIR }; // pending DLRs survive a restart (data/dlr-queue-<port>.log)
   return new Promise(resolve => {
     if (mockProc) mockProc.kill();
-    const p = mockProc = fork(path.join(__dirname, 'mock-worker.js'), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    const p = mockProc = fork(path.join(__dirname, 'mock-worker.js'), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], execArgv: heapArgs() });
     p.on('message', m => {
       if (m.type === 'log') broadcast('mock:log', m.msg || m.text);
       else if (m.type === 'stats') { mockE2e = m.stats.e2e && m.stats.e2e.n ? m.stats.e2e : null; broadcast('mock:stats', m.stats); }
@@ -168,9 +169,9 @@ function restoreVendor() {
 
 // Routing test: several vendors and clients at once, each in its own process (see routing-run.js)
 const routing = new RoutingRun((file, onMsg) => {
-  const p = fork(path.join(__dirname, file), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  const p = fork(path.join(__dirname, file), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], execArgv: heapArgs() });
   p.on('message', onMsg);
-  return { post: m => { if (p.connected) p.send(m); }, kill: () => p.kill(), onExit: f => p.on('exit', f) };
+  return { post: m => { if (p.connected) p.send(m); }, kill: () => { p.killed_ = true; p.kill(); }, onExit: f => p.on('exit', (code, sig) => { if (!p.killed_) f(code, sig); }) };
 });
 routing.evidenceDir = reports.evidenceDir; routing.recordDir = RECORDS_DIR; routing.stateDir = DATA_DIR;
 state.routing = { phase: 'idle' }; let routingTick = null;

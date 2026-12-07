@@ -5,6 +5,7 @@
 //
 // Same interface as LoadEngine: start(cfg, test), stop(), events phase / tick / log / done.
 const path = require('path');
+const { heapMb } = require('./heap');
 const os = require('os');
 const EventEmitter = require('events');
 const { Worker } = require('worker_threads');
@@ -28,7 +29,7 @@ function workerCount(test) {
 // Split n into k parts as evenly as possible
 const split = (n, k) => Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
 
-const SUM_G = ['sent', 'ok', 'err', 'timeouts', 'throttled', 'retries', 'dlr', 'dlrOk', 'dlrFail', 'windowFullMs', 'dlrRejected'];
+const SUM_G = ['sent', 'ok', 'err', 'timeouts', 'throttled', 'retries', 'dlr', 'dlrOk', 'dlrFail', 'windowFullMs', 'dlrRejected', 'retryDropped'];
 const SUM_ROW = ['target', 'bound', 'toTps', 'sentTps', 'okTps', 'errTps', 'thrTps', 'dlrTps', 'inflight', 'bp'];
 
 class LoadCluster extends EventEmitter {
@@ -47,7 +48,7 @@ class LoadCluster extends EventEmitter {
     let base = 0;
     this.shards = sess.map((s, i) => {
       const sessionBase = base; base += s;
-      const f = s / S, w = new Worker(path.join(__dirname, 'load-shard.js'));
+      const f = s / S, w = new Worker(path.join(__dirname, 'load-shard.js'), { resourceLimits: { maxOldGenerationSizeMb: heapMb() } });
       const sh = { i, w, sessions: s, live: true, ready: false, failed: false, row: null, totals: null, done: null, phase: 'binding' };
       w.on('message', m => this._onShard(sh, m.type, m.d));
       w.on('error', e => { this._log(msg('Worker {n} error: {msg}', { n: i + 1, msg: e.message })); this._shardGone(sh); });

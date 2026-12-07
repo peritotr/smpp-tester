@@ -31,6 +31,10 @@
     'Bind rejected: {status}': 'Bind reddedildi: {status}', 'Host is empty': 'Host boş', 'Not bound': 'Bağlı değil', 'Socket write error': 'Soket yazma hatası',
     // ---- Vendor ----
     'Vendor (built-in SMSC)': 'Vendor (dahili SMSC)',
+    'The client process ended: {why}': 'Client süreci sonlandı: {why}',
+    '{name}: the vendor process ended: {why}': '{name}: vendor süreci sonlandı: {why}',
+    'The load engine process ended: {why}': 'Yük testi süreci sonlandı: {why}',
+    '{n} throttled messages were not retried: the test time was over and the platform was still throttling after {s} s': '{n} kısılan (throttle) mesaj yeniden denenmedi: test süresi bitmişti ve platform {s} sn sonra hâlâ kısıyordu',
     'Done date': 'Done date', 'Done date changed after first DLR': 'İlk DLR\'dan sonra done date değişti',
     'Status changed after first DLR': 'İlk DLR\'dan sonra durum değişti',
     'Dup. exact %': 'Mükerrer, aynısı %', 'Dup. new done date %': 'Mükerrer, yeni done date %', 'Dup. UNDELIV %': 'Mükerrer, UNDELIV %',

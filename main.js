@@ -1,5 +1,6 @@
 // SMPP Tester — desktop (Electron) edition: main process.
 const { app, BrowserWindow, ipcMain, dialog, safeStorage, utilityProcess } = require('electron');
+const { heapArgs } = require('./heap');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -23,7 +24,7 @@ for (const ev of ['state', 'message', 'dlr', 'mo', 'progress']) client.on(ev, d 
 
 // ---------- Separate processes: load engine and mock vendor (each gets its own CPU core) ----------
 function spawn(file, onMsg) {
-  const p = utilityProcess.fork(path.join(__dirname, file), [], { serviceName: file.replace('.js', ''), stdio: 'ignore' });
+  const p = utilityProcess.fork(path.join(__dirname, file), [], { serviceName: file.replace('.js', ''), stdio: 'ignore', execArgv: heapArgs() });
   p.on('message', onMsg);
   return p;
 }
@@ -68,11 +69,11 @@ function startMock(opts) {
 
 // Routing test: several vendors and clients at once (see routing-run.js). Messages wait until the process is up.
 const routing = new RoutingRun((file, onMsg) => {
-  const p = utilityProcess.fork(path.join(__dirname, file), [], { serviceName: file.replace('.js', ''), stdio: 'ignore' });
-  let up = false; const q = [];
+  const p = utilityProcess.fork(path.join(__dirname, file), [], { serviceName: file.replace('.js', ''), stdio: 'ignore', execArgv: heapArgs() });
+  let up = false, killed = false; const q = [];
   p.on('spawn', () => { up = true; while (q.length) p.postMessage(q.shift()); });
   p.on('message', onMsg);
-  return { post: m => up ? p.postMessage(m) : q.push(m), kill: () => p.kill(), onExit: f => p.on('exit', f) };
+  return { post: m => up ? p.postMessage(m) : q.push(m), kill: () => { killed = true; p.kill(); }, onExit: f => p.on('exit', code => { if (!killed) f(code); }) };
 });
 app.whenReady().then(() => { routing.evidenceDir = getReports().evidenceDir; routing.recordDir = path.join(app.getPath('userData'), 'records'); routing.stateDir = app.getPath('userData'); });
 // Per-message records of a test as plain CSV

@@ -7,6 +7,7 @@
 // Shared by the web server and the desktop app. `spawn(file, onMessage)` starts a worker and returns
 // { post(msg), kill(), onExit(fn) }.
 const { EventEmitter } = require('events');
+const { exitReason } = require('./heap');
 const path = require('path');
 const { analyze } = require('./smpp-core');
 
@@ -80,7 +81,7 @@ class RoutingRun extends EventEmitter {
     this._log('{name} up again on port {port}', { name: v.name, port: v.def.port });
     this._vtick(!this.running && this.vendorsKeep); return true;
   }
-  _killVendors() { for (const v of this.vendors || []) { try { v.proc && v.proc.kill(); } catch {} v.proc = null; } this.vendors = []; this.vkey = null; this.vendorsKeep = false; }
+  _killVendors() { for (const v of this.vendors || []) { v.killed = true; try { v.proc && v.proc.kill(); } catch {} v.proc = null; } this.vendors = []; this.vkey = null; this.vendorsKeep = false; }
   // While vendors run without a test: their bind count once a second (the UI shows whether the platform is bound)
   _vtick(on) {
     clearInterval(this.vtimer); this.vtimer = null;
@@ -121,6 +122,8 @@ class RoutingRun extends EventEmitter {
           else if (m.type === 'evidenceClosed') v.onEvidence && v.onEvidence(m);
           else if (m.type === 'log' && m.msg && /^(Bound|Bind rejected)/.test(m.msg.key || '')) { this.emit('vlog', { vendor: v.name, msg: m.msg }); if (this.running) this.events.push({ t: this.t0 ? Math.round((Date.now() - this.t0) / 100) / 10 : 0, type: 'log', key: '{name}: {msg}', p: { name: v.name, msg: m.msg.text } }); }
         });
+        // A vendor process that dies (e.g. out of memory): say so, and don't wait for it at the end of a test
+        if (v.proc.onExit) v.proc.onExit((code, sig) => { if (v.killed) return; v.proc = null; v.crashed = exitReason(code, sig); this._log('{name}: the vendor process ended: {why}', { name: v.name, why: v.crashed }); if (v.onEvidence) v.onEvidence({ rid: v.rid }); });
         v.proc.post({ type: 'start', opts: {
           port: Number(d.port), bindHost: d.bindHost || '0.0.0.0', systemId: String(d.systemId).trim(), password: d.password || '',
           respDelay: Number(d.respDelay) || 0, dlrDelay: Number(d.dlrDelay ?? 1000), failRate: Math.max(0, Math.min(1, (Number(d.failPct) || 0) / 100)),
@@ -162,6 +165,8 @@ class RoutingRun extends EventEmitter {
     for (const c of this.clients) {
       const d = c.def;
       c.proc = this.spawn('load-worker.js', m => this._onClient(c, m));
+      // A client process that dies (e.g. out of memory) ends that client with an error, so the test can still finish
+      if (c.proc.onExit) c.proc.onExit((code, sig) => { if (c.done || c.phase === 'error' || !this.running) return; this._onClient(c, { type: 'phase', phase: 'error', key: 'The client process ended: {why}', p: { why: exitReason(code, sig) } }); });
       c.proc.post({ type: 'start', cfg: {
         host: String(d.host).trim(), port: Number(d.port) || 2775, tls: !!d.tls, verifyCert: false, systemId: d.systemId || '', password: d.password || '',
         bindMode: d.bindMode || 'trx', systemType: d.systemType || '', connectTimeout: 10, enquireLink: 30,
@@ -245,7 +250,7 @@ class RoutingRun extends EventEmitter {
   _closeEvidence() {
     return Promise.all((this.vendors || []).map(v => new Promise(res => {
       if (!v.proc) return res();
-      const rid = Math.random().toString(36).slice(2), timer = setTimeout(res, 15000);
+      const rid = v.rid = Math.random().toString(36).slice(2), timer = setTimeout(res, 15000);
       v.onEvidence = m => { if (m.rid !== rid) return; clearTimeout(timer); v.evidence = m.file ? { file: path.basename(m.file), rows: m.rows } : null; v.dupExport = m.dupFile ? { file: path.basename(m.dupFile), rows: m.dupRows } : null; res(); };
       v.proc.post({ type: 'evidenceClose', rid });
     })));
