@@ -73,55 +73,133 @@ function findId(map, id) {
 
 // Read a run's records back: duplicates (same receipted_message_id more than once), submits that never got a DLR,
 // DLRs that match no submit. Writes <run>-duplicates / -missing / -unmatched .csv.gz and returns the counts.
-async function summarize(dir, run, { dlr = true } = {}) {
-  const S = col => SUBMIT_COLS.indexOf(col), D = col => DLR_COLS.indexOf(col);
-  const subs = new Map(); let submits = 0, accepted = 0;
-  for await (const r of rows(dir, run, 'submits')) {
-    submits++;
-    if (r[S('status')] !== '0x00000000' || !r[S('message_id')]) continue;
-    accepted++;
-    subs.set(r[S('message_id')], [r[S('sent_utc')], r[S('system_id')], r[S('session')], r[S('dest_addr')]]);
-  }
-  const seen = new Map(); let dlrs = 0;
-  const unmatched = zlib.createGzip(), unmatchedFile = path.join(dir, `${run}-unmatched.csv.gz`), uw = fs.createWriteStream(unmatchedFile); unmatched.pipe(uw);
-  let unmatchedN = 0;
-  for await (const r of rows(dir, run, 'dlrs')) {
-    dlrs++;
-    const raw = r[D('receipted_message_id')] || r[D('text_id')];
-    const id = raw && (findId(subs, raw) || raw);
-    if (!id) continue;
-    let e = seen.get(id);
-    if (!e) seen.set(id, e = { n: 0, at: [], stat: [], done: [], sess: [], sid: r[D('system_id')] });
-    e.n++; e.at.push(r[D('received_utc')]); e.stat.push(r[D('stat')] || r[D('message_state')]); e.done.push(r[D('done_date')] || ''); e.sess.push(r[D('session')]);
-    if (e.n === 1 && !subs.has(id)) { unmatchedN++; unmatched.write([id, r[D('received_utc')], r[D('stat')], r[D('session')], r[D('system_id')]].map(csv).join(',') + '\n'); }
-  }
-  unmatched.end(); await new Promise(r => uw.on('close', r));
+//
+// A long run has tens of millions of messages: far more than fit in memory (and a Map holds at most ~16.7M keys).
+// So the rows are first spread over bucket files on disk by message id, and each bucket is checked on its own; a
+// bucket holds about BUCKET_ROWS messages. Small runs use one bucket and no temporary files.
+const BUCKET_ROWS = 1000000;
 
-  const dupFile = path.join(dir, `${run}-duplicates.csv.gz`), dg = zlib.createGzip(), dw = fs.createWriteStream(dupFile); dg.pipe(dw);
-  // A later DLR for the same message with another stat, or another done date, than the first one
-  let dupIds = 0, extra = 0, statusChanged = 0, doneChanged = 0; const examples = [], changed = [];
-  for (const [id, e] of seen) {
-    if (e.n < 2) continue;
-    dupIds++; extra += e.n - 1;
-    const sc = e.stat.some(x => x !== e.stat[0]), dc = e.done.some(x => x !== e.done[0]);
-    if (sc) statusChanged++; if (dc) doneChanged++;
-    const s = subs.get(id) || [];
-    const row = [id, e.n, e.at.join(' | '), e.stat.join(' | '), e.done.join(' | '), e.sess.join(' | '), e.sid, s[0], s[3], s[2], sc ? 1 : 0, dc ? 1 : 0];
-    dg.write(row.map(csv).join(',') + '\n');
-    const x = { id, n: e.n, at: e.at, stat: e.stat, done: e.done, sess: e.sess, sent: s[0] || null, dst: s[3] || null, statusChanged: sc, doneChanged: dc };
-    if (examples.length < 20) examples.push(x); else if ((sc || dc) && changed.length < 10) changed.push(x);
+// The key a message id is filed under. DLRs may carry the id in another letter case, or in decimal for a hex id:
+// which of those a gateway does is decided once per run from a sample (decToHex), so both sides land in the same bucket.
+const keyOf = (id, decToHex) => {
+  if (decToHex && /^\d+$/.test(id)) { try { return BigInt(id).toString(16); } catch {} }
+  return id.toLowerCase();
+};
+const bucketOf = (key, n) => { let h = 2166136261; for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619); return (h >>> 0) % n; };
+
+async function summarize(dir, run, { dlr = true, rows: expect, bucketRows = BUCKET_ROWS } = {}) {
+  const S = col => SUBMIT_COLS.indexOf(col), D = col => DLR_COLS.indexOf(col);
+  const est = Math.max(expect && expect.submits || 0, expect && expect.dlrs || 0);
+  const nb = Math.min(512, Math.max(1, Math.ceil(est / bucketRows)));
+
+  // Does this gateway send decimal ids in DLRs for hex message_ids? Look at the first rows of the run
+  let decToHex = false;
+  {
+    const sample = new Set(); let n = 0;
+    for await (const r of rows(dir, run, 'submits')) { if (r[S('message_id')]) sample.add(r[S('message_id')].toLowerCase()); if (++n >= 200000) break; }
+    let direct = 0, hex = 0; n = 0;
+    for await (const r of rows(dir, run, 'dlrs')) {
+      const raw = r[D('receipted_message_id')] || r[D('text_id')]; if (!raw) continue;
+      if (sample.has(raw.toLowerCase())) direct++;
+      else if (/^\d+$/.test(raw)) { try { if (sample.has(BigInt(raw).toString(16))) hex++; } catch {} }
+      if (++n >= 200000) break;
+    }
+    decToHex = hex > direct;
+  }
+
+  // Spread the rows over the buckets (only when there is more than one)
+  let submits = 0, accepted = 0, dlrs = 0;
+  const tmp = path.join(dir, `${run}-tmp`);
+  const files = [];
+  const wr = async (b, line) => { const w = files[b]; if (!w.write(line)) await new Promise(r => w.once('drain', r)); };
+  if (nb > 1) {
+    fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true });
+    for (let b = 0; b < nb; b++) files.push(fs.createWriteStream(path.join(tmp, `b${b}`), { highWaterMark: 1 << 16 }));
+    for await (const r of rows(dir, run, 'submits')) {
+      submits++;
+      if (r[S('status')] !== '0x00000000' || !r[S('message_id')]) continue;
+      accepted++;
+      const id = r[S('message_id')];
+      await wr(bucketOf(keyOf(id, false), nb), ['S', id, r[S('sent_utc')], r[S('system_id')], r[S('session')], r[S('dest_addr')]].map(tsv).join('\t') + '\n');
+    }
+    for await (const r of rows(dir, run, 'dlrs')) {
+      dlrs++;
+      const raw = r[D('receipted_message_id')] || r[D('text_id')]; if (!raw) continue;
+      await wr(bucketOf(keyOf(raw, decToHex), nb), ['D', raw, r[D('received_utc')], r[D('stat')] || r[D('message_state')], r[D('done_date')] || '', r[D('session')], r[D('system_id')]].map(tsv).join('\t') + '\n');
+    }
+    await Promise.all(files.map(w => new Promise(r => w.end(r))));
+  }
+
+  const out = name => { const file = path.join(dir, `${run}-${name}.csv.gz`), g = zlib.createGzip(), w = fs.createWriteStream(file); g.pipe(w); return { g, done: () => { g.end(); return new Promise(r => w.on('close', r)); } }; };
+  const U = out('unmatched'), DG = out('duplicates'), MG = out('missing');
+  const put = async (o, line) => { if (!o.g.write(line)) await new Promise(r => o.g.once('drain', r)); };
+  let unmatchedN = 0, uniqueDlrs = 0, dupIds = 0, extra = 0, statusChanged = 0, doneChanged = 0, missing = 0;
+  const examples = [], changed = [];
+
+  // One bucket: its submits, then its DLRs
+  const check = async (subRows, dlrRows) => {
+    const subs = new Map();
+    for await (const f of subRows) subs.set(f[0], [f[1], f[2], f[3], f[4]]);
+    const seen = new Map();
+    for await (const f of dlrRows) {
+      const raw = f[0];
+      const id = findId(subs, raw) || raw;
+      let e = seen.get(id);
+      if (!e) seen.set(id, e = { n: 0, at: [], stat: [], done: [], sess: [], sid: f[5] });
+      e.n++; e.at.push(f[1]); e.stat.push(f[2]); e.done.push(f[3]); e.sess.push(f[4]);
+      if (e.n === 1 && !subs.has(id)) { unmatchedN++; await put(U, [id, f[1], f[2], f[4], f[5]].map(csv).join(',') + '\n'); }
+    }
+    uniqueDlrs += seen.size;
+    // A later DLR for the same message with another stat, or another done date, than the first one
+    for (const [id, e] of seen) {
+      if (e.n < 2) continue;
+      dupIds++; extra += e.n - 1;
+      const sc = e.stat.some(x => x !== e.stat[0]), dc = e.done.some(x => x !== e.done[0]);
+      if (sc) statusChanged++; if (dc) doneChanged++;
+      const s = subs.get(id) || [];
+      await put(DG, [id, e.n, e.at.join(' | '), e.stat.join(' | '), e.done.join(' | '), e.sess.join(' | '), e.sid, s[0], s[3], s[2], sc ? 1 : 0, dc ? 1 : 0].map(csv).join(',') + '\n');
+      const x = { id, n: e.n, at: e.at, stat: e.stat, done: e.done, sess: e.sess, sent: s[0] || null, dst: s[3] || null, statusChanged: sc, doneChanged: dc };
+      if (examples.length < 20) examples.push(x); else if ((sc || dc) && changed.length < 10) changed.push(x);
+    }
+    if (dlr) for (const [id, s] of subs) if (!seen.has(id)) { missing++; await put(MG, [id, s[0], s[1], s[2], s[3]].map(csv).join(',') + '\n'); }
+  };
+
+  if (nb === 1) {
+    // Everything fits: read the CSVs directly
+    const subRows = (async function* () {
+      for await (const r of rows(dir, run, 'submits')) {
+        submits++;
+        if (r[S('status')] !== '0x00000000' || !r[S('message_id')]) continue;
+        accepted++;
+        yield [r[S('message_id')], r[S('sent_utc')], r[S('system_id')], r[S('session')], r[S('dest_addr')]];
+      }
+    })();
+    const dlrRows = (async function* () {
+      for await (const r of rows(dir, run, 'dlrs')) {
+        dlrs++;
+        const raw = r[D('receipted_message_id')] || r[D('text_id')]; if (!raw) continue;
+        yield [raw, r[D('received_utc')], r[D('stat')] || r[D('message_state')], r[D('done_date')] || '', r[D('session')], r[D('system_id')]];
+      }
+    })();
+    await check(subRows, dlrRows);
+  } else {
+    try {
+      for (let b = 0; b < nb; b++) {
+        const lines = () => readline.createInterface({ input: fs.createReadStream(path.join(tmp, `b${b}`)), crlfDelay: Infinity });
+        const pick = tag => (async function* () { for await (const l of lines()) if (l[0] === tag) yield l.slice(2).split('\t').map(unTsv); })();
+        await check(pick('S'), pick('D'));
+        fs.rmSync(path.join(tmp, `b${b}`), { force: true });
+      }
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
   // Messages whose status or done date changed are the ones to look at first: keep some among the examples
   if (changed.length) examples.splice(Math.max(0, examples.length - changed.length), changed.length, ...changed);
-  dg.end(); await new Promise(r => dw.on('close', r));
-
-  const missFile = path.join(dir, `${run}-missing.csv.gz`), mg = zlib.createGzip(), mw = fs.createWriteStream(missFile); mg.pipe(mw);
-  let missing = 0;
-  if (dlr) for (const [id, s] of subs) if (!seen.has(id)) { missing++; mg.write([id, s[0], s[1], s[2], s[3]].map(csv).join(',') + '\n'); }
-  mg.end(); await new Promise(r => mw.on('close', r));
-
-  return { run, submits, accepted, dlrs, uniqueDlrs: seen.size, duplicateIds: dupIds, extraDlrs: extra, statusChanged, doneChanged, missing, unmatched: unmatchedN, examples };
+  await Promise.all([U.done(), DG.done(), MG.done()]);
+  return { run, submits, accepted, dlrs, uniqueDlrs, duplicateIds: dupIds, extraDlrs: extra, statusChanged, doneChanged, missing, unmatched: unmatchedN, examples, buckets: nb };
 }
+// Bucket files are tab-separated; tabs and newlines inside values are escaped
+const tsv = v => String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n');
+const unTsv = v => v.indexOf('\\') < 0 ? v : v.replace(/\\(.)/g, (_, c) => c === 't' ? '\t' : c === 'n' ? '\n' : c);
 
 // File list of a run for downloads: kind → files (submits/dlrs may be one per worker thread)
 function runFiles(dir, run, kind) {
