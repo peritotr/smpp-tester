@@ -20,7 +20,7 @@ const send = require('./ipc-child')(async m => {
       engine.on('done', async d => {
         if (d.records) {
           send({ type: 'phase', phase: 'draining', key: 'Summarising the per-message records…', text: 'Summarising the per-message records…' });
-          try { d.totals.records = { ...(await summarize(d.records.dir, d.records.run, { dlr: !!test.dlr })), rows: d.records.rows }; }
+          try { d.totals.records = { ...(await summarize(d.records.dir, d.records.run, { dlr: !!test.dlr, rows: d.records.rows })), rows: d.records.rows }; }
           catch (e) { d.totals.records = { run: d.records.run, error: e.message }; }
         }
         send({ type: 'done', ...d });

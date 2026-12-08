@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.3
+
+- Fix: the per-message records summary at the end of a test held every submit of the run in memory. A long high-TPS run (tens of millions of messages) ran the load engine out of memory while "Summarising the per-message records…", even with the larger heap of 1.13.2. The rows are now spread over temporary bucket files by message id (about a million messages per bucket) and checked one bucket at a time, so memory stays flat however long the run. Same results as before; small runs still use one pass in memory. On a long run the summary takes a while (roughly 15 s per million messages)
+
 ## 1.13.2
 
 - Fix: when the platform kept answering with a throttle error (MSGQFUL / THROTTLED), a test kept retrying those messages after its time was over and never ended, so the page stayed on *Sending*. Retries now stop 15 s after the test time (`retryGrace`); the messages left are counted (`retryDropped`) and named in the events
