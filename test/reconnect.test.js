@@ -23,8 +23,9 @@ function platform(port, o = {}) {
     s.on('unbind', p => { s.send(p.response()); s.close(); });
     s.on('submit_sm', p => {
       const n = ++st.submits;
-      const a = o.answer ? o.answer(n, s) : 0;
+      const a = o.answer ? o.answer(n, s, p) : 0;
       if (a === 'none') return;
+      if (a && typeof a === 'object') return s.send(p.response({ command_status: a.status }));
       const send = () => { if (!s.closed) s.send(p.response({ message_id: 'M' + n })); };
       a ? setTimeout(send, a) : send();
     });
@@ -114,7 +115,7 @@ test('unbind from the platform and a missing enquire_link_resp both lead to a re
   const p = platform(port, { onBind: (s, k) => { if (k === 1) setTimeout(() => s.unbind(), 800); }, ignoreEnquire: binds => binds === 2 });
   t.after(() => p.close());
   const r = await runLoad({ host: '127.0.0.1', port, bindMode: 'trx', connectTimeout: 2, enquireLink: 1 },
-    { ...BASE, sessions: 1, window: 10, tps: 20, duration: 7, enquireTimeout: 2 });
+    { ...BASE, sessions: 1, window: 10, tps: 20, duration: 14, enquireTimeout: 2 });
   const ev = r.done.events.filter(e => e.type === 'session' || e.type === 'reconnect').map(e => JSON.stringify(e));
   assert.ok(ev.some(e => /unbind/.test(e)), 'unbind logged: ' + ev.join(' | '));
   assert.ok(ev.some(e => /enquire_link timeout/.test(e)), 'enquire_link timeout logged: ' + ev.join(' | '));
@@ -157,4 +158,54 @@ test('worker threads: session_closed, reconnects and failure rows add up across 
   assert.equal(T.sent, 1600); assert.equal(T.ok + T.sessionClosed, 1600);
   assert.equal(failRows(dir, T.failures.run).length, T.sessionClosed);
   assert.equal(new Set(failRows(dir, T.failures.run).map(x => x[C.session])).size > 1, true);
+});
+
+const marker = p => { const m = String(p.short_message && p.short_message.message || '').match(/T(\d{20})/); return m && m[1]; };
+
+test('gateway draining for a restart: 0x58 submits are retried with backoff (same message), across the reconnect, with the final outcome and attempt count', async t => {
+  const port = freePort(), dir = tmp();
+  let draining = false;
+  const seen = new Map(); // marker -> arrival times
+  const p = platform(port, { answer: (n, s, q) => {
+    const k = marker(q); if (k) { if (!seen.has(k)) seen.set(k, []); seen.get(k).push(Date.now()); }
+    return draining ? { status: 0x58 } : 0;
+  } });
+  t.after(() => p.close());
+  // 1 s in: the gateway drains (0x58 for 1.5 s), restarts (drops every session), then accepts again
+  setTimeout(() => { draining = true; setTimeout(() => { p.drop(); draining = false; }, 1500); }, 1000);
+  const r = await runLoad({ host: '127.0.0.1', port, bindMode: 'trx', connectTimeout: 2 },
+    { ...BASE, sessions: 2, window: 50, tps: 100, total: 400, e2e: true, record: false, recordDir: dir });
+  const T = r.done.totals;
+  assert.ok(T.throttled > 0 && T.retries > 0);
+  assert.equal(T.ok + T.sessionClosed, 400, 'every message ends accepted, apart from the ones in flight at the restart');
+  assert.equal(T.err, T.sessionClosed, 'no throttled message is lost');
+  const rows = failRows(dir, T.failures.run);
+  const okr = rows.filter(x => x[C.result] === 'ok_after_retry');
+  assert.equal(okr.length, T.fails.ok_after_retry);
+  assert.ok(okr.length > 20, String(okr.length));
+  for (const x of okr) {
+    assert.equal(x[C.retried], '1'); assert.ok(Number(x[13]) >= 2, 'attempts'); assert.match(x[C.message_id], /^M\d+$/);
+    assert.ok(x[14] < x[C.sent_utc], 'first_sent_utc before the last attempt');
+    const k = x[C.client_ref].slice(1), at = seen.get(k);
+    assert.equal(at.length, Number(x[13]), 'the platform got the same message once per attempt');
+    const gaps = at.slice(1).map((v, i) => v - at[i]);
+    // waits of at least 200, 400, 800 … ms −20 % jitter (more when the rate or a reconnect holds it back)
+    gaps.forEach((g, i) => assert.ok(g >= Math.min(5000, 200 * 2 ** i) * 0.8 - 20, 'backoff: ' + gaps.join(',')));
+    assert.ok(gaps.every(g => g < 5000 * 1.2 + 500), 'capped: ' + gaps.join(','));
+  }
+  // Some were throttled before the restart and accepted after it, on a later bind
+  assert.ok(okr.some(x => /#2$/.test(x[C.bind])), 'retried across the reconnect');
+});
+
+test('retry limit: a submit throttled every time ends as ESME_RTHROTTLED with its attempt count', async t => {
+  const port = freePort(), dir = tmp();
+  const p = platform(port, { answer: () => ({ status: 0x58 }) });
+  t.after(() => p.close());
+  const r = await runLoad({ host: '127.0.0.1', port, bindMode: 'trx', connectTimeout: 2 },
+    { ...BASE, sessions: 1, window: 10, tps: 20, total: 10, retryMaxAttempts: 3, retryBase: 50, record: false, recordDir: dir });
+  const T = r.done.totals;
+  assert.equal(T.sent, 40); assert.equal(T.retries, 30); assert.equal(T.err, 10); assert.equal(T.errs.ESME_RTHROTTLED, 10);
+  const rows = failRows(dir, T.failures.run);
+  assert.equal(rows.length, 10);
+  assert.ok(rows.every(x => x[C.result] === 'ESME_RTHROTTLED' && x[13] === '4' && x[C.retried] === '1' && x[C.status] === '0x00000058'));
 });
