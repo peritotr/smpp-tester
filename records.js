@@ -13,7 +13,9 @@ const DLR_COLS = ['received_utc', 'system_id', 'session', 'receipted_message_id'
 const DUP_COLS = ['receipted_message_id', 'count', 'arrivals_utc', 'stats', 'done_dates', 'sessions', 'system_id', 'submit_sent_utc', 'submit_dest_addr', 'submit_session', 'status_changed', 'done_date_changed'];
 const MISSING_COLS = ['message_id', 'sent_utc', 'system_id', 'session', 'dest_addr'];
 const UNMATCHED_COLS = ['receipted_message_id', 'received_utc', 'stat', 'session', 'system_id'];
-const HEADERS = { submits: SUBMIT_COLS, dlrs: DLR_COLS, duplicates: DUP_COLS, missing: MISSING_COLS, unmatched: UNMATCHED_COLS };
+// One row per failed submit: rejected (ESME_R…), timeout, session_closed, or late_resp (answered after the timeout)
+const FAIL_COLS = ['sent_utc', 'system_id', 'session', 'bind', 'sequence', 'client_ref', 'dest_addr', 'result', 'command_status', 'retried', 'resp_utc', 'resp_ms', 'message_id'];
+const HEADERS = { submits: SUBMIT_COLS, dlrs: DLR_COLS, duplicates: DUP_COLS, missing: MISSING_COLS, unmatched: UNMATCHED_COLS, failures: FAIL_COLS };
 
 const csv = v => { if (typeof v === 'number') return String(v); v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 const iso = ms => new Date(ms).toISOString();
@@ -22,16 +24,17 @@ class Recorder {
   // dir: folder; run: test id; part: worker number (1 for a single engine)
   constructor(dir, run, part) {
     fs.mkdirSync(dir, { recursive: true });
-    this.files = { submits: path.join(dir, `${run}-w${part}-submits.csv.gz`), dlrs: path.join(dir, `${run}-w${part}-dlrs.csv.gz`) };
-    this.buf = { submits: [], dlrs: [] }; this.rows = { submits: 0, dlrs: 0 };
+    this.files = { submits: path.join(dir, `${run}-w${part}-submits.csv.gz`), dlrs: path.join(dir, `${run}-w${part}-dlrs.csv.gz`), failures: path.join(dir, `${run}-w${part}-failures.csv.gz`) };
+    this.buf = { submits: [], dlrs: [], failures: [] }; this.rows = { submits: 0, dlrs: 0, failures: 0 };
     this.w = new Worker(path.join(__dirname, 'record-writer.js'));
     this.w.unref();
     this.timer = setInterval(() => this.flush(), 250);
   }
   submit(a) { this.buf.submits.push(a.map(csv).join(',') + '\n'); this.rows.submits++; }
   dlr(a) { this.buf.dlrs.push(a.map(csv).join(',') + '\n'); this.rows.dlrs++; }
+  fail(a) { this.buf.failures.push(a.map(csv).join(',') + '\n'); this.rows.failures++; }
   flush() {
-    for (const k of ['submits', 'dlrs']) if (this.buf[k].length) { this.w.postMessage({ t: 'w', file: this.files[k], s: this.buf[k].join('') }); this.buf[k] = []; }
+    for (const k of ['submits', 'dlrs', 'failures']) if (this.buf[k].length) { this.w.postMessage({ t: 'w', file: this.files[k], s: this.buf[k].join('') }); this.buf[k] = []; }
   }
   // Everything written and the files closed
   close() {

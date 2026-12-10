@@ -29,7 +29,7 @@ function workerCount(test) {
 // Split n into k parts as evenly as possible
 const split = (n, k) => Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
 
-const SUM_G = ['sent', 'ok', 'err', 'timeouts', 'throttled', 'retries', 'dlr', 'dlrOk', 'dlrFail', 'windowFullMs', 'dlrRejected', 'retryDropped'];
+const SUM_G = ['sent', 'ok', 'err', 'timeouts', 'throttled', 'retries', 'dlr', 'dlrOk', 'dlrFail', 'windowFullMs', 'dlrRejected', 'retryDropped', 'sessionClosed', 'lateResp', 'disconnects', 'reconnects'];
 const SUM_ROW = ['target', 'bound', 'toTps', 'sentTps', 'okTps', 'errTps', 'thrTps', 'dlrTps', 'inflight', 'bp'];
 
 class LoadCluster extends EventEmitter {
@@ -195,7 +195,7 @@ class LoadCluster extends EventEmitter {
     const T = this.shards.map(s => s.totals).filter(Boolean), D = this.dlr;
     const out = { workers: this.shards.filter(s => s.ready).length };
     for (const k of SUM_G) out[k] = T.reduce((a, x) => a + (x[k] || 0), 0);
-    for (const k of ['errs', 'dlrStats', 'okByDst']) { out[k] = {}; for (const x of T) for (const [a, b] of Object.entries(x[k] || {})) out[k][a] = (out[k][a] || 0) + b; }
+    for (const k of ['errs', 'dlrStats', 'okByDst', 'fails']) { out[k] = {}; for (const x of T) for (const [a, b] of Object.entries(x[k] || {})) out[k][a] = (out[k][a] || 0) + b; }
     out.bound = T.reduce((a, x) => a + (x.bound || 0), 0);
     out.secs = Math.max(0, ...T.map(x => x.secs || 0));
     out.avgTps = out.sent / Math.max(out.secs, 0.001);
@@ -242,7 +242,9 @@ class LoadCluster extends EventEmitter {
     // Per-message records: one file pair per worker, same test id
     const recs = this.shards.map(s => s.done && s.done.records).filter(Boolean);
     const records = recs.length ? { dir: recs[0].dir, run: recs[0].run, rows: { submits: recs.reduce((a, r) => a + r.rows.submits, 0), dlrs: recs.reduce((a, r) => a + r.rows.dlrs, 0) } } : undefined;
-    this.emit('done', { totals, records, series: this.series, events: ev, startedAt: this.startedAt, endedAt: Date.now(), test });
+    const fl = this.shards.map(s => s.done && s.done.failures).filter(Boolean);
+    const failures = fl.length ? { run: fl[0].run, rows: fl.reduce((a, f) => a + f.rows, 0) } : undefined;
+    this.emit('done', { totals, records, failures, series: this.series, events: ev, startedAt: this.startedAt, endedAt: Date.now(), test });
     this.emit('phase', { phase: 'done', ...msg('Done') });
   }
 

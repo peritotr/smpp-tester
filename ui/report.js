@@ -105,9 +105,10 @@
       ${ve ? `<tr><td>${esc(t('Reached vendor'))}</td><td class="n">${N(ve.n)}</td></tr><tr><td>${esc(t('End-to-end p50 / p95 / p99'))}</td><td class="n">${MS(ve.total && ve.total.p50)} / ${MS(ve.total && ve.total.p95)} / ${MS(ve.total && ve.total.p99)} ms</td></tr>` : ''}
     </tbody></table></section>
     <section><h2>${esc(t('Events'))}</h2><table><tbody>
-      ${allEv.map(e => `<tr><td class="mono" style="width:60px">${mmss(e.t)}</td><td class="${['session', 'error', 'timeout', 'sat'].includes(e.type) ? 'err' : ['throttle', 'onset', 'bindfail', 'window'].includes(e.type) ? 'warn' : ''}">${esc(e.txt)}</td></tr>`).join('') || `<tr><td class="muted">${esc(t('No events'))}</td></tr>`}
+      ${allEv.map(e => `<tr><td class="mono" style="width:60px">${mmss(e.t)}</td><td class="${['session', 'error', 'timeout', 'sat'].includes(e.type) ? 'err' : ['throttle', 'onset', 'bindfail', 'window', 'reconnect', 'reconnectGiveUp'].includes(e.type) ? 'warn' : ''}">${esc(e.txt)}</td></tr>`).join('') || `<tr><td class="muted">${esc(t('No events'))}</td></tr>`}
     </tbody></table></section>
   </div>
+  ${window.RecordsUI ? RecordsUI.failures(T, t('Failed submits'), { esc, t, N }) : ''}
   ${window.RecordsUI ? RecordsUI.section(T.records, t('Per-message records'), { esc, t, N }) : ''}
   <section><h2>${esc(t('Test settings'))}</h2><div class="grid2"><table class="kv"><tbody>
       <tr><td>${esc(t('Test type'))}</td><td>${esc(steps ? t('Step: {from} → {to} TPS, {n} steps × {s} s', { from: N(test.steps[0]), to: N(test.steps.at(-1)), n: test.steps.length, s: test.stepDur }) : t('Constant: {tps} TPS, {amount}', { tps: N(test.tps), amount: test.total ? t('{n} messages', { n: N(test.total) }) : N(test.duration) + ' s' }))}</td></tr>
@@ -116,6 +117,7 @@
       <tr><td>Ramp-up</td><td>${test.ramp || 0} s</td></tr>
       <tr><td>${esc(t('Response limit / DLR wait'))}</td><td>${test.respTimeout} s / ${test.dlrWait} s</td></tr>
       <tr><td>${esc(t('Retry on throttle'))}</td><td>${yn(test.retryThrottle)}</td></tr>
+      <tr><td>${esc(t('Reconnect lost sessions'))}</td><td>${test.reconnect === false ? yn(false) : yn(true) + ' · ' + esc(t('max backoff {s} s, max attempts {n}', { s: test.reconnectMaxBackoff || 30, n: test.reconnectMaxAttempts || '∞' }))}</td></tr>
     </tbody></table><table class="kv"><tbody>
       <tr><td>${esc(t('Server'))}</td><td>${esc(rep.cfg && rep.cfg.host)}:${esc(rep.cfg && rep.cfg.port)}${rep.cfg && rep.cfg.tls ? ' (TLS)' : ''}</td></tr>
       <tr><td>${esc(t('Sender → recipient'))}</td><td>${esc(test.src)} → ${esc(test.dst)}</td></tr>

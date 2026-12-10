@@ -197,7 +197,10 @@
     const bf = ev.find(e => e.type === 'bindfail');
     if (bf) F('warn', (bf.p ? t('{failed}/{total} sessions could not bind; the test continued with {ok}.', bf.p) : bf.text) + ' ' + t("Check the platform's bind limit or stale binds left from earlier runs."));
     const drops = ev.filter(e => e.type === 'session');
-    if (drops.length) F('bad', t('{n} session(s) dropped during the test (first at {time}).', { n: drops.length, time: mmss(drops[0].t) }));
+    if (drops.length) F('bad', t('{n} session(s) dropped during the test (first at {time}).', { n: drops.length, time: mmss(drops[0].t) })
+      + (T.reconnects ? ' ' + t('{n} reconnect(s) bound again.', { n: r0(T.reconnects) }) : ''));
+    if (T.sessionClosed) F('bad', t('{n} submit_sm had no response when their session closed (session_closed, not counted as timeouts).', { n: r0(T.sessionClosed) }));
+    if (T.lateResp) F('warn', t('{n} submit_sm_resp came after the response limit (late_resp); see Failed submits.', { n: r0(T.lateResp) }));
     const errs = Object.entries(T.errs || {}).filter(([k]) => k !== 'TIMEOUT');
     if (errs.length) F('bad', t('Error responses: {list}.', { list: errs.map(([k, v]) => `${k} × ${r0(v)}`).join(', ') }));
     if (vE2e) {

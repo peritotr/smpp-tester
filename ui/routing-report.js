@@ -113,6 +113,7 @@ window.RoutingReport = function (rep, h) {
         <td class="n ${ct.throttled ? 'warn' : ''}">${N(ct.throttled)}</td><td class="n ${ct.err ? 'err' : ''}">${N(ct.err)}</td><td class="n">${N(ct.dlr)}</td><td class="n ${ct.dlrUnmatched ? 'warn' : ''}">${N(ct.dlrUnmatched)}</td></tr>`; }).join('')}
       </tbody></table></div></section>`;
     // Per-message records, one block per client
+    if (window.RecordsUI) for (const c of C) if (c.totals) html += RecordsUI.failures(c.totals, t('Failed submits: {name} ({sid})', { name: c.name, sid: c.systemId || '—' }), h);
     if (window.RecordsUI) for (const c of C) if (c.totals && c.totals.records) html += RecordsUI.section(c.totals.records, t('Per-message records: {name} ({sid})', { name: c.name, sid: c.systemId || '—' }), h);
 
     // Vendors

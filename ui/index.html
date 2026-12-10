@@ -184,6 +184,9 @@
         <label class="check" title="A #T… marker is appended to the message; the built-in vendor picks it up to measure end-to-end latency, loss and duplicates" data-i18n-attr="title"><input id="lE2e" type="checkbox"> <span data-i18n>Measure end-to-end (client → platform → vendor)</span></label>
         <label class="check" title="One row per submit (with its message_id) and per DLR received, saved with the report as CSV; the report lists messages with more than one DLR and messages without one" data-i18n-attr="title"><input id="lRecord" type="checkbox" checked> <span data-i18n>Record every submit and DLR</span></label>
         <label class="check" title="On ESME_RTHROTTLED / ESME_RMSGQFUL, slow down and resend the message" data-i18n-attr="title"><input id="lRetry" type="checkbox" checked> <span data-i18n>Slow down and retry on throttle</span></label>
+        <label class="check" title="When a session is lost (TCP close, unbind, no enquire_link_resp), bind it again after 1, 2, 4 … s; messages not sent yet wait, and the DLRs still expected stay expected" data-i18n-attr="title"><input id="lReconnect" type="checkbox" checked> <span data-i18n>Reconnect lost sessions</span></label>
+        <label title="Longest wait between reconnect attempts" data-i18n-attr="title"><span data-i18n>max backoff (s)</span> <input id="lRecMax" type="number" value="30" min="1" style="width:64px"></label>
+        <label title="0 = keep trying until the test ends" data-i18n-attr="title"><span data-i18n>max attempts</span> <input id="lRecTries" type="number" value="0" min="0" style="width:64px"></label>
         <details class="crit"><summary data-i18n>Acceptance criteria</summary>
           <div class="critgrid">
             <label><span data-i18n>Response p95 ≤ (ms)</span> <input id="cP95" type="number" value="100" min="0"></label>
