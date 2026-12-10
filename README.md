@@ -171,6 +171,16 @@ With **Record every submit and DLR** on (the default, in the load test and the r
 
 Times are UTC with milliseconds. When the test ends they are read back and the report gets a summary: submits sent, accepted, DLRs received, distinct `receipted_message_id`, **messages with more than one DLR** (with every arrival time, stat and session), accepted messages without a DLR, and DLRs that match no submit. Each list downloads as CSV from the report. In a routing test this is per client (system_id). The files are deleted with the report. Size: about 25 MB per million messages (submits and DLRs); the summary of a 30-minute 10k TPS test takes a few minutes and a few GB of memory.
 
+### Lost sessions and failed submits
+
+A session that is lost during a test (TCP close, an unbind from the platform, or no enquire_link_resp within 10 s) binds again after 1, 2, 4 … s with ±20 % jitter, up to **max backoff** (30 s by default); **max attempts** 0 keeps trying until the test ends. Messages not sent yet wait for a bound session, so a *total* run still sends its full count, and DLRs still expected stay expected. Every disconnect and reconnect is in the events with its UTC time and reason. Switch it off with **Reconnect lost sessions**.
+
+Every failed submit gets a row in the **Failed submits** CSV (written for every test, also with per-message records off): `sent_utc`, `system_id`, `session`, `bind` (`3#2` = session 3 after its first reconnect), `sequence`, `client_ref`, `dest_addr`, `result`, `command_status`, `retried`, `resp_utc`, `resp_ms`, `message_id`. The result is the ESME code, `timeout`, `session_closed` or `late_resp`:
+
+- `timeout`: no submit_sm_resp within the response limit while the session stayed bound
+- `session_closed`: the session closed before a submit_sm_resp came (the platform may or may not have read it); not counted as a timeout
+- `late_resp`: a submit_sm_resp that came after its timeout, with its message_id and response time, so you can check on the platform whether those messages were accepted and billed
+
 ### Choosing sessions and window
 
 The client can never send faster than `sessions × window ÷ response time`: every session holds at most *window* submit_sm waiting for a response. With 12 sessions, window 100 and 125 ms responses that is 9,600 TPS, whatever the target. So size the window per session to at least

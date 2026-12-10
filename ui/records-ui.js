@@ -37,6 +37,26 @@ window.RecordsUI = (() => {
     </section>`;
   }
 
+  // Failed submits by result (T: totals with fails, failures, disconnects, reconnects); shown even without per-message records
+  function failures(T, title, h) {
+    const { esc, t, N } = h;
+    const F = T && T.fails ? Object.entries(T.fails).filter(([, v]) => v) : [];
+    if (!F.length && !(T && T.disconnects)) return '';
+    const order = k => k === 'timeout' ? 0 : k === 'session_closed' ? 1 : k === 'late_resp' ? 2 : 3;
+    F.sort((a, b) => order(a[0]) - order(b[0]) || b[1] - a[1]);
+    const note = {
+      timeout: t('no submit_sm_resp within the response limit while the session stayed bound'),
+      session_closed: t('the session closed before a submit_sm_resp came; the platform may or may not have read it'),
+      late_resp: t('submit_sm_resp came after the response limit (also counted as timeout); message_id is in the CSV'),
+    };
+    const fr = T.failures;
+    return `<section><h2>${esc(title)}</h2><div class="grid2"><table class="kv"><tbody>
+      ${F.map(([k, v]) => `<tr><td><span class="mono">${esc(k)}</span>${note[k] ? `<br><span class="muted">${esc(note[k])}</span>` : ''}</td><td class="n ${k === 'late_resp' ? 'warn' : 'err'}">${N(v)}</td></tr>`).join('')}
+      <tr><td>${esc(t('Session disconnects / reconnects'))}</td><td class="n ${T.disconnects ? 'err' : ''}">${N(T.disconnects || 0)} / ${N(T.reconnects || 0)}</td></tr>
+    </tbody></table><div><p class="note">${esc(t('One row per failed submit: UTC send time, session and bind, sequence number, client ref, recipient, result, command_status, response time and message_id (for late_resp).'))}</p>
+      ${fr && fr.rows ? `<div class="rec-dl no-print"><button data-run="${esc(fr.run)}" data-kind="failures">${esc(t('Failed submits'))} ↓</button></div>` : ''}</div></div></section>`;
+  }
+
   // Download buttons (call after the HTML is in the page)
   function wire() {
     document.querySelectorAll('.rec-dl button').forEach(b => b.onclick = () => {
@@ -45,5 +65,5 @@ window.RecordsUI = (() => {
       const a = document.createElement('a'); a.href = `/records?run=${encodeURIComponent(run)}&kind=${kind}`; a.download = `${run}-${kind}.csv`; document.body.appendChild(a); a.click(); a.remove();
     });
   }
-  return { section, findings, wire };
+  return { section, findings, failures, wire };
 })();

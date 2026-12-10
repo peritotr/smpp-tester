@@ -175,6 +175,7 @@ class RoutingRun extends EventEmitter {
         respTimeout: spec.respTimeout, retryThrottle: true, src: d.src || spec.src || 'TEST', srcTon: spec.srcTon ?? 5, srcNpi: spec.srcNpi ?? 0,
         dst: d.dst, dstTon: spec.dstTon ?? 1, dstNpi: spec.dstNpi ?? 1, text: spec.text || 'Routing test', encoding: spec.encoding || 'auto',
         e2e: true, clientTag: c.tag, record: spec.record !== false && !!this.recordDir, recordDir: this.recordDir || '',
+        reconnect: d.reconnect !== false, reconnectMaxBackoff: d.reconnectMaxBackoff, reconnectMaxAttempts: d.reconnectMaxAttempts,
       } });
     }
     this.timer = setInterval(() => this._second(), 1000);

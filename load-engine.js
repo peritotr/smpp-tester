@@ -67,6 +67,10 @@ class LoadEngine extends EventEmitter {
       rxSessions: Math.max(0, Math.min(32, Math.floor(Number(t.rxSessions) || 0))),
       // Per-message records (records.js): folder, test id, worker number, and where this engine's session numbers start
       record: !!(t.record && t.recordDir && t.recordRun), recordDir: t.recordDir || '', recordRun: t.recordRun || '', recordPart: Math.max(1, Number(t.recordPart) || 1),
+      // A session that is lost (TCP close, unbind from the platform, no enquire_link_resp) binds again with back-off
+      // 1, 2, 4 … s up to reconnectMaxBackoff, with jitter; reconnectMaxAttempts 0 = no limit
+      reconnect: t.reconnect !== false, reconnectMaxBackoff: Math.max(1, Number(t.reconnectMaxBackoff) || 30), reconnectMaxAttempts: Math.max(0, Number(t.reconnectMaxAttempts) || 0),
+      enquireTimeout: Math.max(2, Number(t.enquireTimeout) || 10) * 1000,
       sessionBase: Math.max(0, Math.floor(Number(t.sessionBase) || 0)),
       criteria: t.criteria || {},
     };
@@ -84,12 +88,14 @@ class LoadEngine extends EventEmitter {
 
     this._buildTemplates(t);
     this.rec = null; this.sid = String(cfg.systemId || '');
-    if (this.t.record) {
+    // Failed submits are always written (when there is a folder); every submit and DLR only with per-message records on
+    this.perMsg = this.t.record;
+    if (this.t.recordDir && this.t.recordRun) {
       try { this.rec = new Recorder(this.t.recordDir, this.t.recordRun, this.t.recordPart); }
       catch (e) { this.emit('log', msg('Per-message records not written: {msg}', { msg: e.message })); }
     }
     this.sessions = []; this.rr = 0;
-    this.G = { sent: 0, ok: 0, err: 0, timeouts: 0, throttled: 0, retries: 0, dlr: 0, dlrOk: 0, dlrFail: 0, dlrUnmatched: 0, windowFullMs: 0, errs: {}, dlrStats: {}, okByDst: {} };
+    this.G = { sent: 0, ok: 0, err: 0, timeouts: 0, sessionClosed: 0, lateResp: 0, disconnects: 0, reconnects: 0, fails: {}, throttled: 0, retries: 0, dlr: 0, dlrOk: 0, dlrFail: 0, dlrUnmatched: 0, windowFullMs: 0, errs: {}, dlrStats: {}, okByDst: {} };
     this.unmatchedIds = [];
     this.S = this._emptySec();
     this.latAll = new Hist(); this.dlrAll = new Hist(); this.qAll = new Hist();
@@ -197,14 +203,20 @@ class LoadEngine extends EventEmitter {
   }
 
   _openSession(i, rx) {
-    const cfg = this.cfg;
+    const st = { i, rx, inflight: 0, bound: false, sent: new Map(), out: [], outRecs: [], flushQ: false, wblocked: false, binds: 0, timedOut: new Map() };
+    return this._connect(st, true);
+  }
+
+  // Connect and bind st (a new session, or one that was lost and binds again)
+  _connect(st, first) {
+    const cfg = this.cfg, i = st.i, rx = st.rx;
     return new Promise((resolve, reject) => {
       const s = smpp.connect({
         host: String(cfg.host).trim(), port: Number(cfg.port) || 2775, tls: !!cfg.tls,
         rejectUnauthorized: !!cfg.verifyCert, connectTimeout: (Number(cfg.connectTimeout) || 10) * 1000,
-        auto_enquire_link_period: (Number(cfg.enquireLink) || 30) * 1000,
+        auto_enquire_link_period: 0, // the engine sends its own and notices a missing enquire_link_resp
       });
-      const st = { s, i, rx, inflight: 0, bound: false, sent: new Map(), out: [], outRecs: [], flushQ: false, wblocked: false };
+      st.s = s; st.bound = false;
       this.allSessions.push(s);
       let settled = false;
       // Don't wait forever if the platform never answers the bind (typically when its bind limit is reached)
@@ -212,10 +224,16 @@ class LoadEngine extends EventEmitter {
       const timer = setTimeout(() => { if (!settled) { settled = true; try { s.close(); } catch {} reject(err('Session {n}: no bind response within {s} s (the platform bind limit may be reached)', { n: i + 1, s: bindLimit / 1000 })); } }, bindLimit);
       s.on('error', e => {
         if (!settled) { settled = true; clearTimeout(timer); reject(err('Session {n}: {msg}', { n: i + 1, msg: e.message })); }
-        else this.emit('log', msg('Session {n} error: {msg}', { n: i + 1, msg: e.message }));
+        else { st.lastErr = e.message; this.emit('log', msg('Session {n} error: {msg}', { n: i + 1, msg: e.message })); }
       });
-      s.on('close', () => { const was = st.bound; st.bound = false; if (this.running && !this.stopping && was) this._event('session', 'Session {n} disconnected', { n: i + 1 }); });
+      s.on('close', () => {
+        if (st.s !== s) return;
+        const was = st.bound; st.bound = false;
+        if (was) this._lost(st, st.lostReason || (st.lastErr ? 'tcp_close (' + st.lastErr + ')' : 'tcp_close'));
+      });
       s.on('enquire_link', p => s.send(p.response()));
+      // The platform unbinds: answer, close, and (with reconnect on) bind again
+      s.on('unbind', p => { if (st.s !== s) return; st.lostReason = 'unbind'; try { s.send(p.response()); } catch {} setTimeout(() => { try { s.close(); } catch {} }, 100); });
       // Before the fast reader takes over (right after the bind) a deliver_sm still comes from the library
       s.on('deliver_sm', p => { const m = p.short_message && p.short_message.message; this._onDeliver(st, { seq: p.sequence_number, esm: p.esm_class, src: p.source_addr, dst: p.destination_addr, rid: p.receipted_message_id || '', state: p.message_state, sm: Buffer.isBuffer(m) ? m : Buffer.from(String(m || ''), 'latin1') }); });
       s.on(cfg.tls ? 'secureConnect' : 'connect', () => {
@@ -227,9 +245,10 @@ class LoadEngine extends EventEmitter {
           address_range: cfg.addressRange || '',
         }, r => {
           if (settled) return; settled = true; clearTimeout(timer);
-          if (this.aborted) { s.close(); return reject(err('Stopped')); }
+          if (this.aborted || (!first && (!this.running || this.stopping))) { s.close(); return reject(err('Stopped')); }
           if (r.command_status === 0) {
-            st.bound = true; (rx ? this.rxList : this.sessions).push(st);
+            st.bound = true; st.binds++; st.enq = null; st.lastEnq = now(); st.lostReason = null; st.lastErr = null;
+            if (first) (rx ? this.rxList : this.sessions).push(st);
             // From here on PDUs are read by the engine's own decoder (stop the library's read loop first)
             s.paused = true; setImmediate(() => this._fastRead(st));
             resolve();
@@ -238,6 +257,74 @@ class LoadEngine extends EventEmitter {
         });
       });
     });
+  }
+
+  // A bound session is gone. Submits still waiting for a response are counted as session_closed (not as timeouts:
+  // the platform may or may not have read them). Messages not sent yet simply wait for a bound session, and the
+  // DLRs still expected stay expected: they may come on another session or after the bind is back.
+  _lost(st, reason) {
+    if (!this.running || this.stopping) return;
+    const n = this.t.sessionBase + st.i + 1, k = st.sent.size;
+    for (const [seq, rec] of st.sent) {
+      this._fail(st, seq, rec, 'session_closed');
+      this.G.sessionClosed++; this.G.err++; this.S.err++; this.G.errs.SESSION_CLOSED = (this.G.errs.SESSION_CLOSED || 0) + 1;
+    }
+    st.sent.clear(); st.inflight = 0; st.out = []; st.outRecs.length = 0; st.wblocked = false; st.enq = null; st.timedOut.clear();
+    this.G.disconnects++;
+    this._event('session', 'Session {n} lost at {utc} ({reason}); {k} submits without a response counted as session_closed', { n, utc: new Date().toISOString(), reason, k });
+    if (this.t.reconnect) this._reconnectLater(st);
+  }
+
+  // Bind again after 1, 2, 4 … s (up to reconnectMaxBackoff), ±20 % jitter
+  _reconnectLater(st) {
+    const n = this.t.sessionBase + st.i + 1;
+    st.attempt = (st.attempt || 0) + 1; st.downSince = st.downSince || Date.now(); st.reconnecting = true;
+    if (this.t.reconnectMaxAttempts && st.attempt > this.t.reconnectMaxAttempts) {
+      st.reconnecting = false;
+      this._event('reconnectGiveUp', 'Session {n}: no more reconnect attempts after {k} ({utc})', { n, k: st.attempt - 1, utc: new Date().toISOString() });
+      return;
+    }
+    const cap = this.t.reconnectMaxBackoff * 1000;
+    const delay = Math.min(cap, Math.min(cap, 1000 * 2 ** (st.attempt - 1)) * (0.8 + 0.4 * Math.random()));
+    st.rtimer = setTimeout(async () => {
+      st.rtimer = null;
+      if (!this.running || this.stopping) return;
+      try {
+        await this._connect(st, false);
+        this.G.reconnects++;
+        this._event('reconnect', 'Session {n} bound again at {utc} after {k} attempt(s), {s} s without a bind', { n, utc: new Date().toISOString(), k: st.attempt, s: Math.round((Date.now() - st.downSince) / 100) / 10 });
+        st.attempt = 0; st.downSince = 0; st.reconnecting = false;
+      } catch (e) {
+        if (!this.running || this.stopping) return;
+        this.emit('log', msg('Session {n}: reconnect attempt {k} failed at {utc}: {msg}', { n, k: st.attempt, utc: new Date().toISOString(), msg: e.key ? msg(e.key, e.p).text : e.message }));
+        this._reconnectLater(st);
+      }
+    }, delay);
+  }
+
+  // One row per failed submit (rejected, timeout, session_closed, or a response that came after the timeout)
+  _fail(st, seq, rec, result, o = {}) {
+    this.G.fails[result] = (this.G.fails[result] || 0) + 1;
+    if (!this.rec) return;
+    const n = this.t.sessionBase + st.i + 1, sent = rec.tw || rec.tq;
+    this.rec.fail([iso(epoch(sent)), this.sid, n, `${n}#${st.binds}`, seq, rec.ref || '', rec.dst || '', result, o.cs == null ? '' : hex8(o.cs), o.retried ? 1 : '', o.resp ? iso(epoch(o.resp)) : '', o.resp ? Math.round(o.resp - sent) : '', o.messageId || '']);
+  }
+  // Timed-out submits are remembered for a while, so a response that still comes is recorded as late_resp
+  _lateKeep(st, seq, rec) {
+    st.timedOut.set(seq, rec);
+    if (st.timedOut.size > 50000) st.timedOut.delete(st.timedOut.keys().next().value);
+  }
+  _lateResp(st, seq, cs, messageId) {
+    const rec = st.timedOut.get(seq); if (!rec) return;
+    st.timedOut.delete(seq);
+    const t = now();
+    this.G.lateResp++;
+    this._fail(st, seq, rec, 'late_resp', { cs, resp: t, messageId });
+    // Accepted after all: its DLR may still come, so it is expected like any other
+    if (cs === 0 && messageId && this.t.dlr) {
+      if (this.t.shard) this.batch.sub.push(messageId, epoch(rec.tw || rec.tq));
+      else this.pendingDlr.set(messageId, rec.tw || rec.tq);
+    }
   }
 
   // Fast PDU reader: submit_sm_resp, deliver_sm and enquire_link are decoded straight from the bytes (the library
@@ -272,7 +359,7 @@ class LoadEngine extends EventEmitter {
       }
       case 0x00000005: return this._onDeliver(st, this._decodeDeliver(b, o + 16, end, seq));
       case 0x00000015: { const r = Buffer.alloc(16); r.writeUInt32BE(16, 0); r.writeUInt32BE(0x80000015, 4); r.writeUInt32BE(seq, 12); return this._queueRaw(st, r); }
-      case 0x80000015: return;
+      case 0x80000015: if (st.enq && st.enq.seq === seq) st.enq = null; st.lastRx = now(); return;
       default: {
         const s = st.s, pdu = PDU.fromBuffer(Buffer.from(b.subarray(o, end)));
         if (!pdu) return;
@@ -362,6 +449,8 @@ class LoadEngine extends EventEmitter {
 
   _send(st) {
     const ti = this.order[this.oIdx]; this.oIdx = (this.oIdx + 1) % this.order.length;
+    // Client message reference: the end-to-end marker when there is one, otherwise worker-counter
+    let ref = this.t.recordPart + '-' + (this.G.sent + 1);
     const tp = this.templates[ti];
     const b = Buffer.from(tp.buf);
     for (const o of tp.xs) b[o] = 48 + ((Math.random() * 10) | 0);
@@ -369,7 +458,7 @@ class LoadEngine extends EventEmitter {
       // 7 digits: [client tag][worker tag] + counter, so markers stay unique across clients and worker threads
       const sh = this.t.shardTag, c = this.e2eCounter++;
       const ctr = this.t.clientTag ? this.t.clientTag * 1e6 + (sh ? sh * 1e5 + c % 1e5 : c % 1e6) : (sh ? sh * 1e6 + c % 1e6 : c % 1e7);
-      const digits = String(Date.now()).padStart(13, '0') + String(ctr).padStart(7, '0');
+      const digits = String(Date.now()).padStart(13, '0') + String(ctr).padStart(7, '0'); ref = 'T' + digits;
       if (tp.ucs2) for (let i = 0; i < 20; i++) b[tp.tagOff + i * 2 + 1] = digits.charCodeAt(i);
       else b.write(digits, tp.tagOff, 'latin1');
     }
@@ -377,7 +466,7 @@ class LoadEngine extends EventEmitter {
     b.writeUInt32BE(seq, 12);
     // tq: queued now; tw: set when the bytes are handed to the socket (_flush)
     const rec = { tq: now(), tw: 0, ti };
-    if (this.rec) { rec.seq = seq; rec.dst = tp.dstAt > 0 ? b.toString('latin1', tp.dstAt, tp.dstAt + tp.dstLen) : this.dsts[ti]; }
+    if (this.rec) { rec.seq = seq; rec.ref = ref; rec.dst = tp.dstAt > 0 ? b.toString('latin1', tp.dstAt, tp.dstAt + tp.dstLen) : this.dsts[ti]; }
     st.inflight++; st.sent.set(seq, rec);
     st.out.push(b); st.outRecs.push(rec);
     this.G.sent++; this.S.sent++;
@@ -398,11 +487,12 @@ class LoadEngine extends EventEmitter {
 
   // Two latencies: client queue (queued → written to the socket) and server (written → response read)
   _onResp(st, seq, cs, messageId) {
-    const rec = st.sent.get(seq); if (!rec) return; // already counted as a timeout
+    const rec = st.sent.get(seq);
+    if (!rec) { this._lateResp(st, seq, cs, messageId); return; } // already counted as a timeout
     st.sent.delete(seq); st.inflight--;
     const t = now(), tw = rec.tw || t, lat = t - tw, q = tw - rec.tq, t0 = tw;
     this.S.lat.add(lat); this.latAll.add(lat); this.S.q.add(q); this.qAll.add(q);
-    if (this.rec) this.rec.submit([iso(epoch(tw)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, messageId, iso(epoch(t)), hex8(cs), seq]);
+    if (this.perMsg) this.rec.submit([iso(epoch(tw)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, messageId, iso(epoch(t)), hex8(cs), seq]);
     if (cs === 0) {
       this.G.ok++; this.S.ok++;
       const d = this.dsts[rec.ti]; this.G.okByDst[d] = (this.G.okByDst[d] || 0) + 1;
@@ -420,8 +510,10 @@ class LoadEngine extends EventEmitter {
       const tn = now(); if (!this.lastDec || tn - this.lastDec > 200) { this.lastDec = tn; this.rateFactor = Math.max(0.1, this.rateFactor * 0.85); }
       if (this.t.retryThrottle) this.retryQ++;
       else { this.G.err++; this.S.err++; const n = sname(cs); this.G.errs[n] = (this.G.errs[n] || 0) + 1; }
+      this._fail(st, seq, rec, sname(cs), { cs, resp: t, retried: this.t.retryThrottle });
     } else {
       this.G.err++; this.S.err++; const n = sname(cs); this.G.errs[n] = (this.G.errs[n] || 0) + 1;
+      this._fail(st, seq, rec, n, { cs, resp: t });
       if (!this.flags['e' + n]) { this.flags['e' + n] = true; this._event('error', 'First {status} error', { status: n }); }
     }
   }
@@ -440,7 +532,7 @@ class LoadEngine extends EventEmitter {
     const m1 = /stat:(\w+)/i.exec(txt); stat = m1 ? m1[1].toUpperCase() : (d.state === 2 ? 'DELIVRD' : 'STATE' + d.state);
     const m2 = /id:(\S+)/i.exec(txt), textId = m2 ? m2[1] : '';
     if (!id) id = textId;
-    if (this.rec) {
+    if (this.perMsg) {
       const f = re => { const m = re.exec(txt); return m ? m[1] : ''; };
       this.rec.dlr([iso(epoch(now())), this.sid, this.t.sessionBase + st.i + 1, d.rid || '', textId, d.state ?? '', m1 ? m1[1].toUpperCase() : '', f(/err:(\S+)/i), f(/submit date:(\d+)/i), f(/done date:(\d+)/i), d.src || '', d.dst || '', d.seq]);
     }
@@ -463,11 +555,29 @@ class LoadEngine extends EventEmitter {
 
   _second() {
     const t = now();
+    // enquire_link on every bound session; no enquire_link_resp within enquireTimeout = the session is lost
+    const period = (Number(this.cfg.enquireLink) || 30) * 1000;
+    for (const st of [...this.sessions, ...this.rxList]) {
+      if (!st.bound) continue;
+      if (st.enq) { if (t - st.enq.at > this.t.enquireTimeout) { st.lostReason = 'enquire_link timeout'; st.enq = null; try { st.s.socket.destroy(); } catch {} } }
+      else if (t - (st.lastEnq || 0) >= period) {
+        let seq = ++st.s.sequence; if (seq > 0x7ffffff0) { st.s.sequence = 1; seq = 1; }
+        const r = Buffer.alloc(16); r.writeUInt32BE(16, 0); r.writeUInt32BE(0x00000015, 4); r.writeUInt32BE(seq, 12);
+        st.enq = { seq, at: t }; st.lastEnq = t; this._queueRaw(st, r);
+      }
+    }
+    // Every sending session is gone for good (reconnect off or out of attempts): stop sending instead of waiting forever
+    if (this.sessions.length && !this.drainUntil && !this.sessions.some(s => s.bound || s.reconnecting)) {
+      this._event('session', 'No session is bound and none is reconnecting: sending stopped', {});
+      this._finishSending();
+    }
     // Response timeouts
-    for (const st of this.sessions) for (const [seq, rec] of st.sent) {
+    for (const st of this.sessions) if (st.bound) for (const [seq, rec] of st.sent) {
       if (t - rec.tq < this.t.respTimeout) break; // Map insertion order = time order
       if (!this.flags.to) { this.flags.to = true; this._event('timeout', 'First response timeout'); }
-      if (this.rec) this.rec.submit([iso(epoch(rec.tw || rec.tq)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, '', '', 'TIMEOUT', seq]);
+      if (this.perMsg) this.rec.submit([iso(epoch(rec.tw || rec.tq)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, '', '', 'TIMEOUT', seq]);
+      this._fail(st, seq, rec, 'timeout');
+      this._lateKeep(st, seq, rec);
       st.sent.delete(seq); delete st.s._callbacks[seq]; st.inflight--; this.G.timeouts++; this.G.err++; this.S.err++; this.S.to = (this.S.to || 0) + 1;
       this.G.errs['TIMEOUT'] = (this.G.errs['TIMEOUT'] || 0) + 1;
     }
@@ -576,10 +686,11 @@ class LoadEngine extends EventEmitter {
     this._closeAll();
     // Per-message records: wait until everything is on disk
     let records;
-    if (this.rec) { const rows = this.rec.rows; await this.rec.close(); records = { dir: this.t.recordDir, run: this.t.recordRun, rows }; this.rec = null; }
+    let failures;
+    if (this.rec) { const rows = this.rec.rows; await this.rec.close(); if (this.perMsg) records = { dir: this.t.recordDir, run: this.t.recordRun, rows: { submits: rows.submits, dlrs: rows.dlrs } }; failures = { run: this.t.recordRun, rows: rows.failures }; this.rec = null; }
     this.running = false; this.drainUntil = null; this.sendEnd = null; this.finishing = false;
     this._event('done', 'Test finished');
-    this.emit('done', { totals, ids, records, series: this.series, events: this.events, startedAt: this.startedAt, endedAt: Date.now(),
+    this.emit('done', { totals, ids, records, failures, series: this.series, events: this.events, startedAt: this.startedAt, endedAt: Date.now(),
       test: { ...this.t, respTimeout: this.t.respTimeout / 1000, dlrWait: this.t.dlrWait / 1000 } });
     this.emit('phase', { phase: 'done', ...msg('Done') });
   }
@@ -600,6 +711,7 @@ class LoadEngine extends EventEmitter {
 
   _closeAll() {
     this.stopping = true;
+    for (const st of [...(this.sessions || []), ...(this.rxList || [])]) if (st.rtimer) { clearTimeout(st.rtimer); st.rtimer = null; }
     for (const st of [...(this.sessions || []), ...(this.rxList || [])]) { try { st.bound ? st.s.unbind(() => st.s.close()) : st.s.close(); setTimeout(() => { try { st.s.close(); } catch {} }, 1500); } catch {} }
     this.sessions = [];
   }

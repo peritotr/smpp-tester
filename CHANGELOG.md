@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.14.0
+
+- **Reconnect.** A session that is lost during a test (TCP close, unbind from the platform, or no enquire_link_resp) binds again after 1, 2, 4 … s with ±20 % jitter, up to *max backoff* (default 30 s). *Max attempts* 0 means keep trying until the test ends. On by default; *Reconnect lost sessions* in the load test options. Routing test clients reconnect the same way
+- The run carries on where it stopped: messages not sent yet wait for a bound session (a *total* run still sends its full count), and the DLRs still expected stay expected, so a DLR that comes after the reconnect is matched as usual
+- Every disconnect and reconnect is in the events with its UTC time and reason; each failed reconnect attempt is logged with its error. The engine now sends its own enquire_link (every *enquire_link* seconds) and treats a missing response within `enquireTimeout` (10 s) as a lost session
+- **Failed submits.** One CSV row per failed submit: UTC send time, system_id, session, bind (`session#bind`, so 3#2 is session 3 after its first reconnect), sequence number, client ref (the end-to-end marker, or worker-counter), recipient, result, command_status, response time (UTC and ms) and message_id. Download from the report (*Failed submits ↓*); written for every test, also without per-message records
+- Results: the ESME code (e.g. `ESME_RTHROTTLED`), `timeout`, `session_closed` and `late_resp`. A submit is a `timeout` only if its session stayed bound for the whole response limit and no submit_sm_resp came; if the session closed first it is `session_closed`. A submit_sm_resp that comes after the timeout adds a `late_resp` row with its message_id (and, if it was accepted, its DLR is still expected)
+- The report counts each result, disconnects and reconnects, and a run where every session is gone for good (reconnect off or out of attempts) now stops sending instead of waiting
+
 ## 1.13.3
 
 - Fix: the per-message records summary at the end of a test held every submit of the run in memory. A long high-TPS run (tens of millions of messages) ran the load engine out of memory while "Summarising the per-message records…", even with the larger heap of 1.13.2. The rows are now spread over temporary bucket files by message id (about a million messages per bucket) and checked one bucket at a time, so memory stays flat however long the run. Same results as before; small runs still use one pass in memory. On a long run the summary takes a while (roughly 15 s per million messages)

@@ -11,13 +11,14 @@ const send = require('./ipc-child')(async m => {
     if (m.type === 'start') {
       if (engine && engine.running) throw new Error('A test is already running');
       const test = { ...(m.test || {}) };
-      if (test.record && test.recordDir && !test.recordRun) test.recordRun = runId(m.cfg && m.cfg.systemId);
+      if (test.recordDir && !test.recordRun) test.recordRun = runId(m.cfg && m.cfg.systemId);
       const n = workerCount(test);
       engine = n > 1 ? new LoadCluster(n) : new LoadEngine();
       for (const ev of ['tick', 'log']) engine.on(ev, d => send({ type: ev, ...(typeof d === 'object' ? d : { text: d }) }));
       // "done" goes out after the result (the records summary may take a moment)
       engine.on('phase', d => { if (d.phase !== 'done') send({ type: 'phase', ...d }); });
       engine.on('done', async d => {
+        if (d.failures) d.totals.failures = { run: d.failures.run, rows: d.failures.rows };
         if (d.records) {
           send({ type: 'phase', phase: 'draining', key: 'Summarising the per-message records…', text: 'Summarising the per-message records…' });
           try { d.totals.records = { ...(await summarize(d.records.dir, d.records.run, { dlr: !!test.dlr, rows: d.records.rows })), rows: d.records.rows }; }
