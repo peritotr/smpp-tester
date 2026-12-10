@@ -14,7 +14,7 @@ const DUP_COLS = ['receipted_message_id', 'count', 'arrivals_utc', 'stats', 'don
 const MISSING_COLS = ['message_id', 'sent_utc', 'system_id', 'session', 'dest_addr'];
 const UNMATCHED_COLS = ['receipted_message_id', 'received_utc', 'stat', 'session', 'system_id'];
 // One row per failed submit: rejected (ESME_R…), timeout, session_closed, or late_resp (answered after the timeout)
-const FAIL_COLS = ['sent_utc', 'system_id', 'session', 'bind', 'sequence', 'client_ref', 'dest_addr', 'result', 'command_status', 'retried', 'resp_utc', 'resp_ms', 'message_id'];
+const FAIL_COLS = ['sent_utc', 'system_id', 'session', 'bind', 'sequence', 'client_ref', 'dest_addr', 'result', 'command_status', 'retried', 'resp_utc', 'resp_ms', 'message_id', 'attempts', 'first_sent_utc'];
 const HEADERS = { submits: SUBMIT_COLS, dlrs: DLR_COLS, duplicates: DUP_COLS, missing: MISSING_COLS, unmatched: UNMATCHED_COLS, failures: FAIL_COLS };
 
 const csv = v => { if (typeof v === 'number') return String(v); v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };

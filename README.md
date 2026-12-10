@@ -60,7 +60,7 @@ When the run ends, you don't get a wall of numbers. You get a report that says, 
 **Load test**
 - Parallel binds (sessions), per-session window, target TPS with ramp-up, by duration or message count
 - **Step test**: climbs from a start TPS to a target in steps to find the knee point
-- Automatic slow-down and retry on `ESME_RTHROTTLED` / `ESME_RMSGQFUL`
+- Automatic slow-down on `ESME_RTHROTTLED` / `ESME_RMSGQFUL`, and the same submit retried after 200, 400, 800 … ms (up to 5 s), also across a reconnect
 - Random recipients (`4477009XXXXX`), live TPS and latency charts (p50/p95/p99), error code and DLR status breakdown
 - Sustains 20,000 TPS with DLRs on a 2-vCPU machine (client and mock vendor on the same box)
 
@@ -175,11 +175,14 @@ Times are UTC with milliseconds. When the test ends they are read back and the r
 
 A session that is lost during a test (TCP close, an unbind from the platform, or no enquire_link_resp within 10 s) binds again after 1, 2, 4 … s with ±20 % jitter, up to **max backoff** (30 s by default); **max attempts** 0 keeps trying until the test ends. Messages not sent yet wait for a bound session, so a *total* run still sends its full count, and DLRs still expected stay expected. Every disconnect and reconnect is in the events with its UTC time and reason. Switch it off with **Reconnect lost sessions**.
 
-Every failed submit gets a row in the **Failed submits** CSV (written for every test, also with per-message records off): `sent_utc`, `system_id`, `session`, `bind` (`3#2` = session 3 after its first reconnect), `sequence`, `client_ref`, `dest_addr`, `result`, `command_status`, `retried`, `resp_utc`, `resp_ms`, `message_id`. The result is the ESME code, `timeout`, `session_closed` or `late_resp`:
+Every failed submit gets a row in the **Failed submits** CSV (written for every test, also with per-message records off): `sent_utc`, `system_id`, `session`, `bind` (`3#2` = session 3 after its first reconnect), `sequence`, `client_ref`, `dest_addr`, `result`, `command_status`, `retried`, `resp_utc`, `resp_ms`, `message_id`, `attempts`, `first_sent_utc`. The result is the ESME code, `timeout`, `session_closed` or `late_resp`:
 
 - `timeout`: no submit_sm_resp within the response limit while the session stayed bound
 - `session_closed`: the session closed before a submit_sm_resp came (the platform may or may not have read it); not counted as a timeout
 - `late_resp`: a submit_sm_resp that came after its timeout, with its message_id and response time, so you can check on the platform whether those messages were accepted and billed
+- `ok_after_retry`: throttled (0x58 / 0x14) first and accepted on a later attempt; not a failure, listed so every retried submit has its final outcome
+
+With **Retry throttled submits** on (the default), a throttled submit is sent again as the same message after 200, 400, 800 … ms with ±20 % jitter, up to *max wait* (5 s), until *max retries* (0 = until the test ends, plus 15 s). Retries survive a reconnect. The CSV gets one row per retried submit with its final outcome, `attempts` and `first_sent_utc`.
 
 ### Choosing sessions and window
 

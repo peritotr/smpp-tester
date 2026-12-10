@@ -116,7 +116,7 @@
       <tr><td>${esc(t('Sessions × window'))}</td><td>${test.sessions} × ${test.window}${test.gwWindow ? ' · ' + esc(t('gateway window {n}', { n: test.gwWindow })) : ''}</td></tr>
       <tr><td>Ramp-up</td><td>${test.ramp || 0} s</td></tr>
       <tr><td>${esc(t('Response limit / DLR wait'))}</td><td>${test.respTimeout} s / ${test.dlrWait} s</td></tr>
-      <tr><td>${esc(t('Retry on throttle'))}</td><td>${yn(test.retryThrottle)}</td></tr>
+      <tr><td>${esc(t('Retry throttled submits'))}</td><td>${yn(test.retryThrottle)}${test.retryThrottle ? ' · ' + esc(t('{a} → {b} ms, max retries {n}', { a: test.retryBase || 200, b: test.retryMaxDelay || 5000, n: test.retryMaxAttempts || '∞' })) : ''}</td></tr>
       <tr><td>${esc(t('Reconnect lost sessions'))}</td><td>${test.reconnect === false ? yn(false) : yn(true) + ' · ' + esc(t('max backoff {s} s, max attempts {n}', { s: test.reconnectMaxBackoff || 30, n: test.reconnectMaxAttempts || '∞' }))}</td></tr>
     </tbody></table><table class="kv"><tbody>
       <tr><td>${esc(t('Server'))}</td><td>${esc(rep.cfg && rep.cfg.host)}:${esc(rep.cfg && rep.cfg.port)}${rep.cfg && rep.cfg.tls ? ' (TLS)' : ''}</td></tr>

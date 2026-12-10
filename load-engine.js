@@ -12,6 +12,20 @@ const { analyze } = require('./smpp-core');
 const STATUS_NAME = {}; for (const [k, v] of Object.entries(defs.errors)) STATUS_NAME[v] = k;
 const sname = s => STATUS_NAME[s] || '0x' + s.toString(16).padStart(8, '0');
 const THROTTLE = new Set([0x58, 0x14]); // ESME_RTHROTTLED, ESME_RMSGQFUL
+
+// Min-heap on .due (throttled submits waiting for their retry)
+class DueHeap {
+  constructor() { this.a = []; }
+  get size() { return this.a.length; }
+  top() { return this.a[0]; }
+  push(x) { const a = this.a; a.push(x); let i = a.length - 1; while (i) { const p = (i - 1) >> 1; if (a[p].due <= a[i].due) break; [a[p], a[i]] = [a[i], a[p]]; i = p; } }
+  pop() {
+    const a = this.a; if (!a.length) return undefined;
+    const top = a[0], last = a.pop();
+    if (a.length) { a[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < a.length && a[l].due < a[m].due) m = l; if (r < a.length && a[r].due < a[m].due) m = r; if (m === i) break; [a[m], a[i]] = [a[i], a[m]]; i = m; } }
+    return top;
+  }
+}
 const now = () => performance.now();
 // Wall clock with sub-ms resolution, the same in every thread (DLR matching across worker threads)
 const epoch = t => performance.timeOrigin + t;
@@ -50,6 +64,8 @@ class LoadEngine extends EventEmitter {
       // After the test time, throttled messages are retried for this long at most (s); a platform that keeps
       // throttling would otherwise keep the test running for ever
       retryGrace: Math.max(0, Number(t.retryGrace ?? 15)),
+      // Throttled submit: the same PDU again after 200, 400, 800 … ms (±20 %), up to retryMaxDelay; retryMaxAttempts 0 = no limit
+      retryBase: Math.max(10, Number(t.retryBase) || 200), retryMaxDelay: Math.max(10, Number(t.retryMaxDelay) || 5000), retryMaxAttempts: Math.max(0, Number(t.retryMaxAttempts) || 0),
       dlr: !!t.dlr,
       // Test option: answer every Nth DLR with an error (e.g. 0x14 ESME_RMSGQFUL), like a gateway under pressure
       dlrRejectEvery: Math.max(0, Math.floor(Number(t.dlrRejectEvery) || 0)),
@@ -103,7 +119,7 @@ class LoadEngine extends EventEmitter {
     this.loop = monitorEventLoopDelay({ resolution: 10 }); this.loop.enable(); this.elu = performance.eventLoopUtilization();
     this.loopAll = { p99Max: 0, eluSum: 0, eluN: 0, eluMax: 0, busySecs: 0 };
     this.pendingDlr = new Map(); this.earlyDlr = new Map();
-    this.retryQ = 0; this.rateFactor = 1;
+    this.retryQ = new DueHeap(); this.rateFactor = 1;
     this.series = [];
 
     this.emit('phase', { phase: 'binding', ...msg('Binding {n} sessions…', { n: this.t.sessions }) });
@@ -307,7 +323,8 @@ class LoadEngine extends EventEmitter {
     this.G.fails[result] = (this.G.fails[result] || 0) + 1;
     if (!this.rec) return;
     const n = this.t.sessionBase + st.i + 1, sent = rec.tw || rec.tq;
-    this.rec.fail([iso(epoch(sent)), this.sid, n, `${n}#${st.binds}`, seq, rec.ref || '', rec.dst || '', result, o.cs == null ? '' : hex8(o.cs), o.retried ? 1 : '', o.resp ? iso(epoch(o.resp)) : '', o.resp ? Math.round(o.resp - sent) : '', o.messageId || '']);
+    const att = rec.att || 1;
+    this.rec.fail([iso(epoch(sent)), this.sid, n, `${n}#${st.binds}`, seq, rec.ref || '', rec.dst || '', result, o.cs == null ? '' : hex8(o.cs), att > 1 ? 1 : '', o.resp ? iso(epoch(o.resp)) : '', o.resp ? Math.round(o.resp - sent) : '', o.messageId || '', att, iso(epoch(rec.first || sent))]);
   }
   // Timed-out submits are remembered for a while, so a response that still comes is recorded as late_resp
   _lateKeep(st, seq, rec) {
@@ -404,24 +421,27 @@ class LoadEngine extends EventEmitter {
     this.allow = Math.min(this.allow + rate * el / 1000, Math.max(1, rate * 0.2));
 
     const doneNew = (this.t.total && this.G.sent - this.G.retries >= this.t.total) || (this.t.duration && elapsed >= this.t.duration * 1000);
-    if (doneNew && this.retryQ && this.t.retryThrottle) {
+    if (doneNew && this.retryQ.size && this.t.retryThrottle) {
       if (!this.doneAt) this.doneAt = t;
       else if (t - this.doneAt > this.t.retryGrace * 1000) {
-        this.G.retryDropped = (this.G.retryDropped || 0) + this.retryQ;
-        this._event('retryGiveUp', '{n} throttled messages were not retried: the test time was over and the platform was still throttling after {s} s', { n: this.retryQ, s: this.t.retryGrace });
-        this.retryQ = 0;
+        const n = this.retryQ.size;
+        this.G.retryDropped = (this.G.retryDropped || 0) + n;
+        this._event('retryGiveUp', '{n} throttled messages were not retried: the test time was over and the platform was still throttling after {s} s', { n, s: this.t.retryGrace });
+        for (let it; (it = this.retryQ.pop());) this._retryFinal(it);
       }
     }
-    if (doneNew && !this.retryQ) return this._finishSending();
+    if (doneNew && !this.retryQ.size) return this._finishSending();
 
     const n = this.sessions.length; let blocked = false;
     while (this.allow >= 1) {
       let st = null;
       for (let k = 0; k < n; k++) { const c = this.sessions[(this.rr + k) % n]; if (c.bound && !c.wblocked && c.inflight < this.t.window) { st = c; this.rr = (this.rr + k + 1) % n; break; } }
       if (!st) { blocked = true; break; }
-      if (this.retryQ) { this.retryQ--; this.G.retries++; }
-      else if (doneNew) break;
-      else if (this.t.total && this.G.sent - this.G.retries >= this.t.total) break;
+      // A throttled submit whose wait is over goes first; it may go out on another session (also after a reconnect)
+      const due = this.retryQ.size && this.retryQ.top().due <= t ? this.retryQ.pop() : null;
+      if (due) { this.G.retries++; this._send(st, due); this.allow--; continue; }
+      if (doneNew) break;
+      if (this.t.total && this.G.sent - this.G.retries >= this.t.total) break;
       this._send(st); this.allow--;
     }
     if (blocked) this.G.windowFullMs += el;
@@ -447,7 +467,8 @@ class LoadEngine extends EventEmitter {
     this.emit('log', m);
   }
 
-  _send(st) {
+  _send(st, retry) {
+    if (retry) return this._resend(st, retry);
     const ti = this.order[this.oIdx]; this.oIdx = (this.oIdx + 1) % this.order.length;
     // Client message reference: the end-to-end marker when there is one, otherwise worker-counter
     let ref = this.t.recordPart + '-' + (this.G.sent + 1);
@@ -465,11 +486,36 @@ class LoadEngine extends EventEmitter {
     let seq = ++st.s.sequence; if (seq > 0x7ffffff0) { st.s.sequence = 1; seq = 1; }
     b.writeUInt32BE(seq, 12);
     // tq: queued now; tw: set when the bytes are handed to the socket (_flush)
-    const rec = { tq: now(), tw: 0, ti };
+    const rec = { tq: now(), tw: 0, ti, att: 1 };
+    if (this.t.retryThrottle) rec.b = b;
     if (this.rec) { rec.seq = seq; rec.ref = ref; rec.dst = tp.dstAt > 0 ? b.toString('latin1', tp.dstAt, tp.dstAt + tp.dstLen) : this.dsts[ti]; }
     st.inflight++; st.sent.set(seq, rec);
     st.out.push(b); st.outRecs.push(rec);
     this.G.sent++; this.S.sent++;
+  }
+
+  // The same submit_sm again (same text, recipient and marker), with a new sequence number
+  _resend(st, it) {
+    const b = Buffer.from(it.b);
+    let seq = ++st.s.sequence; if (seq > 0x7ffffff0) { st.s.sequence = 1; seq = 1; }
+    b.writeUInt32BE(seq, 12);
+    const rec = { tq: now(), tw: 0, ti: it.ti, att: it.att + 1, first: it.first, b };
+    if (this.rec) { rec.seq = seq; rec.ref = it.ref; rec.dst = it.dst; }
+    st.inflight++; st.sent.set(seq, rec);
+    st.out.push(b); st.outRecs.push(rec);
+    this.G.sent++; this.S.sent++;
+  }
+
+  // A throttled submit waits 200, 400, 800 … ms before it goes again
+  _retryLater(rec, cs) {
+    const d = Math.min(this.t.retryMaxDelay, this.t.retryBase * 2 ** (rec.att - 1)) * (0.8 + 0.4 * Math.random());
+    this.retryQ.push({ due: now() + d, b: rec.b, ti: rec.ti, att: rec.att, first: rec.first || rec.tw || rec.tq, tw: rec.tw, tq: rec.tq, resp: rec.resp, ref: rec.ref, dst: rec.dst, cs, st: rec.st, seq: rec.seq });
+  }
+  // No more retries for this one: it ends with its last error
+  _retryFinal(it, st, seq, t) {
+    const n = sname(it.cs);
+    this.G.err++; this.S.err++; this.G.errs[n] = (this.G.errs[n] || 0) + 1;
+    this._fail(st || it.st, seq ?? it.seq, it, n, { cs: it.cs, resp: t || it.resp, final: true });
   }
 
   _flush(st) {
@@ -495,6 +541,7 @@ class LoadEngine extends EventEmitter {
     if (this.perMsg) this.rec.submit([iso(epoch(tw)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, messageId, iso(epoch(t)), hex8(cs), seq]);
     if (cs === 0) {
       this.G.ok++; this.S.ok++;
+      if (rec.att > 1) this._fail(st, seq, rec, 'ok_after_retry', { cs, resp: t, messageId });
       const d = this.dsts[rec.ti]; this.G.okByDst[d] = (this.G.okByDst[d] || 0) + 1;
       if (this.t.dlr && messageId) {
         if (this.t.shard) { this.batch.sub.push(messageId, epoch(t0)); return; }
@@ -508,9 +555,9 @@ class LoadEngine extends EventEmitter {
       if (!this.flags.thr) { this.flags.thr = true; this._event('throttle', 'First throttle ({status})', { status: sname(cs) }); }
       this.G.throttled++; this.S.thr++;
       const tn = now(); if (!this.lastDec || tn - this.lastDec > 200) { this.lastDec = tn; this.rateFactor = Math.max(0.1, this.rateFactor * 0.85); }
-      if (this.t.retryThrottle) this.retryQ++;
-      else { this.G.err++; this.S.err++; const n = sname(cs); this.G.errs[n] = (this.G.errs[n] || 0) + 1; }
-      this._fail(st, seq, rec, sname(cs), { cs, resp: t, retried: this.t.retryThrottle });
+      if (this.t.retryThrottle && (!this.t.retryMaxAttempts || rec.att <= this.t.retryMaxAttempts)) { rec.st = st; rec.seq = seq; rec.resp = t; this._retryLater(rec, cs); }
+      else if (this.t.retryThrottle) { rec.cs = cs; this._retryFinal(rec, st, seq, t); }
+      else { this.G.err++; this.S.err++; const n = sname(cs); this.G.errs[n] = (this.G.errs[n] || 0) + 1; this._fail(st, seq, rec, n, { cs, resp: t }); }
     } else {
       this.G.err++; this.S.err++; const n = sname(cs); this.G.errs[n] = (this.G.errs[n] || 0) + 1;
       this._fail(st, seq, rec, n, { cs, resp: t });

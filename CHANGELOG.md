@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.15.0
+
+- **Retry throttled submits** (on by default, was *Slow down and retry on throttle*). A submit answered with ESME_RTHROTTLED (0x58) or ESME_RMSGQFUL (0x14) is now sent again as the same message (same text, recipient and end-to-end marker, new sequence number) after 200, 400, 800 … ms with ±20 % jitter, up to *max wait* (5 s). Until 1.14.0 the tester only counted the throttle and sent a new message in its place. *First wait*, *max wait* and *max retries* (0 = until the test ends) are in the load test options; the sending rate still slows down while throttles come in
+- Retries wait in the engine, not on a session, so they carry on across a reconnect and may go out on another session
+- The failed submits CSV has one row per throttled submit with its final outcome: `ok_after_retry` (with message_id) or the last error code when it ran out of retries or the test ended. New columns `attempts` and `first_sent_utc`; `retried` is 1 when attempts > 1. Each attempt is still in the per-message submits CSV
+- A throttled submit that is not retried any more (max retries, or still throttled 15 s after the test time) now counts as an error with its code
+
 ## 1.14.0
 
 - **Reconnect.** A session that is lost during a test (TCP close, unbind from the platform, or no enquire_link_resp) binds again after 1, 2, 4 … s with ±20 % jitter, up to *max backoff* (default 30 s). *Max attempts* 0 means keep trying until the test ends. On by default; *Reconnect lost sessions* in the load test options. Routing test clients reconnect the same way
