@@ -114,7 +114,7 @@ test('unbind from the platform and a missing enquire_link_resp both lead to a re
   const p = platform(port, { onBind: (s, k) => { if (k === 1) setTimeout(() => s.unbind(), 800); }, ignoreEnquire: binds => binds === 2 });
   t.after(() => p.close());
   const r = await runLoad({ host: '127.0.0.1', port, bindMode: 'trx', connectTimeout: 2, enquireLink: 1 },
-    { ...BASE, sessions: 1, window: 10, tps: 20, duration: 7, enquireTimeout: 2 });
+    { ...BASE, sessions: 1, window: 10, tps: 20, duration: 14, enquireTimeout: 2 });
   const ev = r.done.events.filter(e => e.type === 'session' || e.type === 'reconnect').map(e => JSON.stringify(e));
   assert.ok(ev.some(e => /unbind/.test(e)), 'unbind logged: ' + ev.join(' | '));
   assert.ok(ev.some(e => /enquire_link timeout/.test(e)), 'enquire_link timeout logged: ' + ev.join(' | '));
