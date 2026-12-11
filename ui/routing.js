@@ -29,7 +29,20 @@
     $(kind === 'v' ? 'rtAddV' : 'rtAddC').disabled = rows.length >= MAX || running;
     vHint();
   }
-  function render() { table('v'); table('c'); setRunning(running); }
+  function render() { table('v'); table('c'); errTable(); setRunning(running); }
+  // submit_sm errors per vendor: kept with the vendor (used when the vendors start), Apply also sends it to a running vendor
+  function errTable() {
+    $('rtErr').innerHTML = F.vendors.map((v, i) => `<tr data-i="${i}"><td class="w-m">${esc(v.name || '')}</td><td>${SubmitErr.html(v.submitErr)}</td><td class="muted small" id="rtErrNow${i}"></td></tr>`).join('');
+  }
+  function errNow(L) { (L || []).forEach((v, i) => { const el = $('rtErrNow' + i); if (el) el.textContent = t('now') + ': ' + SubmitErr.label(v.submitErr); }); }
+  $('rtErr').addEventListener('click', async e => {
+    const b = e.target.closest('[data-se="apply"]'); if (!b) return;
+    const tr = b.closest('tr'), i = Number(tr.dataset.i), se = SubmitErr.read(tr);
+    if (se && se.error) return log(se.error);
+    F.vendors[i].submitErr = se; save();
+    if (vUp || running) { const r = await api.routingVendorSubmitErr(i, se); if (!r || !r.ok) log(t('{name}: not running; the setting is used when the vendors start', { name: F.vendors[i].name })); }
+    else log(t('{name}: the setting is used when the vendors start', { name: F.vendors[i].name }));
+  });
   async function vHint() {
     let ips = []; try { ips = await api.ips() || []; } catch {}
     const ip = (ips[0] && ips[0].address) || 'this server';
@@ -73,7 +86,8 @@
     vUp = !!(m && m.up);
     const L = (m && m.list) || [];
     $('rtVState').innerHTML = vUp ? chips(L) : '';
-    if (vUp && !running) $('rtLiveV').innerHTML = L.map((v, i) => `<tr><td>${esc(v.name)}${v.down ? ` <span class="err">${esc(t('down'))}</span>` : ''}</td><td class="r ${v.conns ? 'ok' : 'warn'}">${v.conns}</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">${vBtn(i, v.down)}</td></tr>`).join('');
+    if (vUp && !running) $('rtLiveV').innerHTML = L.map((v, i) => `<tr><td>${esc(v.name)}${v.down ? ` <span class="err">${esc(t('down'))}</span>` : ''}</td><td class="r ${v.conns ? 'ok' : 'warn'}">${v.conns}</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r small">${esc(SubmitErr.counts(v.resp))}</td><td class="r">${vBtn(i, v.down)}</td></tr>`).join('');
+    errNow(L);
     setRunning(running);
   }
   $('rtVendors').onclick = async () => {
@@ -132,7 +146,8 @@
       <td class="r">${c.p95 == null ? '—' : c.p95 < 10 ? c.p95.toFixed(1) : Math.round(c.p95)}</td><td class="r ${c.thrTps ? 'warn' : ''}">${fmtN(c.thrTps)}</td><td class="r ${c.errTps ? 'err' : ''}">${fmtN(c.errTps)}</td><td class="r">${fmtN(c.sent)}</td><td class="r">${fmtN(c.dlr)}</td></tr>`).join('');
     $('rtVState').innerHTML = chips(m.vendors);
     $('rtLiveV').innerHTML = m.vendors.map((v, i) => `<tr><td>${esc(v.name)}${v.down ? ` <span class="err">${esc(t('down'))}</span>` : ''}</td><td class="r">${v.conns}</td><td class="r">${fmtN(v.rx)}</td><td class="r">${fmtN(v.n)}</td>
-      <td class="r">${v.e2eP95 == null ? '—' : Math.round(v.e2eP95) + ' ms'}</td><td class="r ${v.misroute ? 'err' : 'ok'}">${fmtN(v.misroute)}</td><td class="r ${v.failover ? 'warn' : ''}">${fmtN(v.failover)}</td><td class="r">${vBtn(i, v.down)}</td></tr>`).join('');
+      <td class="r">${v.e2eP95 == null ? '—' : Math.round(v.e2eP95) + ' ms'}</td><td class="r ${v.misroute ? 'err' : 'ok'}">${fmtN(v.misroute)}</td><td class="r ${v.failover ? 'warn' : ''}">${fmtN(v.failover)}</td><td class="r small">${esc(SubmitErr.counts(v.resp))}</td><td class="r">${vBtn(i, v.down)}</td></tr>`).join('');
+    errNow(m.vendors);
   });
   api.on('routing:done', m => {
     setRunning(false); reportId = m.reportId;

@@ -171,6 +171,10 @@ With **Record every submit and DLR** on (the default, in the load test and the r
 
 Times are UTC with milliseconds. When the test ends they are read back and the report gets a summary: submits sent, accepted, DLRs received, distinct `receipted_message_id`, **messages with more than one DLR** (with every arrival time, stat and session), accepted messages without a DLR, and DLRs that match no submit. Each list downloads as CSV from the report. In a routing test this is per client (system_id). The files are deleted with the report. Size: about 25 MB per million messages (submits and DLRs); the summary of a 30-minute 10k TPS test takes a few minutes and a few GB of memory.
 
+### Vendor submit_sm errors
+
+To test how your platform handles a vendor that rejects submits (failover, retries, vendor health), set **submit_sm errors** on the simulator or on a routing vendor: a status (OK, SYSERR 0x08, MSGQFUL 0x14, THROTTLED 0x58, SUBMITFAIL 0x45 or any hex value) and either a share of submits (100 % for a hard failure, e.g. 20 % for a partial one) or *first N* (the next N submits get it, then every submit is accepted). Rejected submits get no message_id and no DLR. *Apply* changes it while the vendor runs. Each vendor counts its responses per command_status (live table, routing report, `GET /metrics` → `submitRespByStatus`), so you can reconcile them with your platform.
+
 ### Lost sessions and failed submits
 
 A session that is lost during a test (TCP close, an unbind from the platform, or no enquire_link_resp within 10 s) binds again after 1, 2, 4 … s with ±20 % jitter, up to **max backoff** (30 s by default); **max attempts** 0 keeps trying until the test ends. Messages not sent yet wait for a bound session, so a *total* run still sends its full count, and DLRs still expected stay expected. Every disconnect and reconnect is in the events with its UTC time and reason. Switch it off with **Reconnect lost sessions**.

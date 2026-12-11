@@ -7,6 +7,7 @@ const send = require('./ipc-child')(m => {
     else if (m.type === 'stop') { mock.stop(); send({ type: 'stopped' }); }
     else if (m.type === 'reset') mock.resetE2e();
     else if (m.type === 'routing') mock.setRouting(m.routing);
+    else if (m.type === 'submitErr') mock.setSubmitErr(m.submitErr);
     else if (m.type === 'suspend') mock.suspend();
     else if (m.type === 'resume') mock.resume();
     else if (m.type === 'evidenceClose') mock.evidenceClose().then(r => send({ type: 'evidenceClosed', rid: m.rid, ...(r || {}) }));

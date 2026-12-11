@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('api', {
   routingVendorsStop: () => ipcRenderer.invoke('routing:vendorsStop'),
   routingVendorDown: i => ipcRenderer.invoke('routing:vendorDown', i),
   routingVendorUp: i => ipcRenderer.invoke('routing:vendorUp', i),
+  routingVendorSubmitErr: (i, e) => ipcRenderer.invoke('routing:vendorSubmitErr', { i, e }),
+  mockSubmitErr: e => ipcRenderer.invoke('mock:submitErr', e),
   mockStart: o => ipcRenderer.invoke('mock:start', o),
   mockStop: () => ipcRenderer.invoke('mock:stop'),
   mockReset: () => ipcRenderer.invoke('mock:reset'),

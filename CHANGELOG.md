@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.0
+
+- **Vendor submit_sm errors.** The vendor simulator and every routing vendor can answer submit_sm with an error status on purpose: OK, SYSERR (0x08), MSGQFUL (0x14), THROTTLED (0x58), SUBMITFAIL (0x45) or any hex value, for a share of submits (100 % = hard failure) or for the next N submits and then OK. Rejected submits get no message_id and no DLR, and do not count as received messages
+- Changed while the vendor runs (*Apply*), also during a routing test, without restarting the vendor; every change is in the events. Routing vendors keep the setting and use it when they start
+- Each vendor counts its submit_sm_resp per command_status: in the live vendor table, in the routing report (new *submit_sm_resp* column), in the simulator status line, in `GET /metrics` (`submitRespByStatus`) and in the `[metrics]` log line
+
 ## 1.15.0
 
 - **Retry throttled submits** (on by default, was *Slow down and retry on throttle*). A submit answered with ESME_RTHROTTLED (0x58) or ESME_RMSGQFUL (0x14) is now sent again as the same message (same text, recipient and end-to-end marker, new sequence number) after 200, 400, 800 … ms with ±20 % jitter, up to *max wait* (5 s). Until 1.14.0 the tester only counted the throttle and sent a new message in its place. *First wait*, *max wait* and *max retries* (0 = until the test ends) are in the load test options; the sending rate still slows down while throttles come in

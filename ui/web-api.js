@@ -65,6 +65,8 @@
     routingVendorsStop: () => invoke('routing:vendorsStop'),
     routingVendorDown: i => invoke('routing:vendorDown', i),
     routingVendorUp: i => invoke('routing:vendorUp', i),
+    routingVendorSubmitErr: (i, e) => invoke('routing:vendorSubmitErr', { i, e }),
+    mockSubmitErr: e => invoke('mock:submitErr', e),
     loadKill: () => invoke('load:kill'),
     mockStart: o => invoke('mock:start', o),
     mockStop: () => invoke('mock:stop'),
