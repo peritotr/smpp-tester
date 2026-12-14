@@ -253,3 +253,20 @@ test('vendor submit_sm errors: set per vendor, changed during the test, counted 
   assert.equal(rep.vendors.find(v => v.name === 'A').received, A['0x00000000'], 'rejected submits are not received messages');
   assert.ok(rep.events.some(e => /submit_sm errors/.test(e.key) && e.p.what === 'off'));
 });
+
+test('failover after a reject: messages vendor A rejected (0x08) that arrive at B count as failover, without Backup for', async () => {
+  const rp = freePort(), va = freePort(), vb = freePort();
+  // The mini router sends 9053 to A and, when A rejects, the same submit to B
+  const router = miniRouter({ port: rp, failoverOnError: true, routes: [{ prefix: '9053', to: `127.0.0.1:${va}:vendA:pw` }, { prefix: '9054', to: `127.0.0.1:${vb}:vendB:pw` }] });
+  const r = new RoutingRun(spawn);
+  const done = new Promise(res => r.on('done', res));
+  await r.start({ duration: 3, ramp: 0, dlr: false, dlrWait: 2, respTimeout: 3, text: 'Failover',
+    vendors: [{ name: 'A', port: va, systemId: 'vendA', password: 'pw', prefixes: '9053', submitErr: { status: 'SYSERR', pct: 30 } }, { name: 'B', port: vb, systemId: 'vendB', password: 'pw', prefixes: '9054' }],
+    clients: [{ name: 'C1', host: '127.0.0.1', port: rp, systemId: 'c1', sessions: 2, window: 50, tps: 200, dst: '9053XXXXXXXX, 9054XXXXXXXX' }] });
+  const rep = await done; router.close();
+  const A = rep.vendors.find(v => v.name === 'A'), B = rep.vendors.find(v => v.name === 'B');
+  const rejected = A.resp['0x00000008'];
+  assert.ok(rejected > 50, JSON.stringify(A.resp));
+  assert.equal(B.misroute, 0, 'none left as misroute');
+  assert.equal(B.failover, rejected); assert.equal(B.failoverAfterReject, rejected);
+});

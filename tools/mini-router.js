@@ -7,7 +7,7 @@
 //   e.g. node tools/mini-router.js 2900 9053=127.0.0.1:2901:vendA:pw 9054=127.0.0.1:2902:vendB:pw
 const smpp = require('smpp');
 
-function miniRouter({ port, routes, misrouteEvery = 0, wrongDlrEvery = 0, dropEvery = 0, textEvery = 0, stripEvery = 0, dcsEvery = 0, dupDlrEvery = 0, passVendorDups = false, failover = false, log = () => {} }) {
+function miniRouter({ port, routes, misrouteEvery = 0, wrongDlrEvery = 0, dropEvery = 0, textEvery = 0, stripEvery = 0, dcsEvery = 0, dupDlrEvery = 0, passVendorDups = false, failover = false, failoverOnError = false, log = () => {} }) {
   const vendors = [], customers = new Set(), byVendorId = new Map();
   let seq = 0, nSub = 0, nDlr = 0, nDrop = 0, nDup = 0, closed = false; let allUp = false;
   const stats = { dupDlr: 0, failedOver: 0, misrouted: 0, wrongDlr: 0, dropped: 0, textChanged: 0, stripped: 0, dcsChanged: 0 }; let nMod = 0;
@@ -62,11 +62,18 @@ function miniRouter({ port, routes, misrouteEvery = 0, wrongDlrEvery = 0, dropEv
       if (txt != null && textEvery && nMod % textEvery === 0) { sm = { message: 'X' + txt }; stats.textChanged++; }
       else if (txt != null && stripEvery && nMod % stripEvery === 1 % stripEvery) { sm = { message: txt.replace(/ ?#T\d+/, '') }; stats.stripped++; }
       else if (txt != null && dcsEvery && nMod % dcsEvery === 2 % dcsEvery) { dc = 8; stats.dcsChanged++; }
-      v.s.submit_sm({ source_addr: pdu.source_addr, destination_addr: pdu.destination_addr, data_coding: dc, short_message: sm, registered_delivery: pdu.registered_delivery }, r => {
-        if (r.command_status !== 0) return session.send(pdu.response({ command_status: r.command_status }));
+      const fwd = { source_addr: pdu.source_addr, destination_addr: pdu.destination_addr, data_coding: dc, short_message: sm, registered_delivery: pdu.registered_delivery };
+      const onResp = (r, tried) => {
+        if (r.command_status !== 0) {
+          // failoverOnError: a vendor that rejects the submit → the same submit to another connected vendor
+          const alt = failoverOnError && !tried && vendors.find(x => x !== v && x.up);
+          if (alt) { stats.failedOver++; return alt.s.submit_sm(fwd, r2 => onResp(r2, true)); }
+          return session.send(pdu.response({ command_status: r.command_status }));
+        }
         if (pdu.registered_delivery) byVendorId.set(r.message_id, { own, customer: session });
         session.send(pdu.response({ message_id: own }));
-      });
+      };
+      v.s.submit_sm(fwd, r => onResp(r, false));
     });
   });
   server.listen(port);

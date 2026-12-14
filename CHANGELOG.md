@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.16.1
+
+- **Failover after a reject.** When one vendor rejects a submit (an error set with *submit_sm errors*, or its TPS limit) and the same message then arrives at another vendor, that vendor counts it as **Failover**, not Misrouted, even without *Backup for*. The vendors match the message by its end-to-end marker. The routing report shows how many of a vendor's failovers came after a reject on another vendor
+- *Backup for* still covers failover while a vendor is down. A message for another vendor's prefix that no vendor rejected stays a misroute
+
 ## 1.16.0
 
 - **Vendor submit_sm errors.** The vendor simulator and every routing vendor can answer submit_sm with an error status on purpose: OK, SYSERR (0x08), MSGQFUL (0x14), THROTTLED (0x58), SUBMITFAIL (0x45) or any hex value, for a share of submits (100 % = hard failure) or for the next N submits and then OK. Rejected submits get no message_id and no DLR, and do not count as received messages

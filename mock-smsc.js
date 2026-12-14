@@ -138,7 +138,7 @@ class MockSmsc extends EventEmitter {
     this.emit('log', s ? msg('submit_sm errors: {status} for {what}', { status: hex8(s.status), what: s.firstN ? `the next ${s.firstN} submits` : `${s.pct}% of submits` }) : msg('submit_sm errors off: every submit is accepted', {}));
   }
   setRouting(r) { this._evClose(); this.o.routing = routingOpts(r); this._rtReset(); this._evOpen(); }
-  _rtReset() { this.respBy = {}; this.rt = new Map(); this.rtMis = 0; this.rtFo = 0; this.rtSamples = []; this.rc = { marked: 0, unmarked: 0, broken: 0, textChanged: 0, dcsChanged: 0 }; this.rcSamples = []; }
+  _rtReset() { this.respBy = {}; this.rjOut = []; this.rjIn = new Set(); this.misKeys = new Map(); this.rtFoRej = 0; this.rt = new Map(); this.rtMis = 0; this.rtFo = 0; this.rtSamples = []; this.rc = { marked: 0, unmarked: 0, broken: 0, textChanged: 0, dcsChanged: 0 }; this.rcSamples = []; }
 
   // Routing test evidence: one CSV row per message this vendor received, gzipped in the background. The file is a
   // series of gzip members (valid gzip; Node's gunzip reads it whole).
@@ -261,7 +261,7 @@ class MockSmsc extends EventEmitter {
       submitRespP99: r.p99 ?? null, respByStatus: { ...this.respBy }, submitErr: this.o.submitErr,
       respQueue: (this.respQ || []).length - (this.respHead || 0),
       e2e: { n: e.n, dup: e.dup, sec: e.sec.summary(), total: e.hist.summary() },
-      routing: this.o.routing ? { misroute: this.rtMis, failover: this.rtFo, samples: this.rtSamples, content: { ...this.rc, samples: this.rcSamples }, evidenceRows: this.ev ? this.ev.rows : null, cells: [...this.rt.values()].map(x => ({ client: x.client, prefix: x.prefix, n: x.n, dup: x.dup, mis: x.mis, fo: x.fo, lat: x.lat.summary() })) } : undefined });
+      routing: this.o.routing ? { misroute: this.rtMis, failover: this.rtFo, failoverAfterReject: this.rtFoRej, rejected: this.rjOut.splice(0), samples: this.rtSamples, content: { ...this.rc, samples: this.rcSamples }, evidenceRows: this.ev ? this.ev.rows : null, cells: [...this.rt.values()].map(x => ({ client: x.client, prefix: x.prefix, n: x.n, dup: x.dup, mis: x.mis, fo: x.fo, foRej: x.foRej, lat: x.lat.summary() })) } : undefined });
     e.sec = new Hist();
     this.stats.rx = 0; this.stats.throttled = 0; this.stats.dlrSent = 0;
   }
@@ -335,6 +335,32 @@ class MockSmsc extends EventEmitter {
     }
   }
 
+  // Routing test: the marker of a submit this vendor rejected goes to the other vendors (through the routing run), so a
+  // message for this vendor's prefix that then arrives at another vendor is counted as failover, not as a misroute
+  _rejected(body) {
+    if (!this.o.routing) return;
+    let p = 0;
+    [, p] = cstr(body, p); p += 2; [, p] = cstr(body, p); p += 2; [, p] = cstr(body, p); p += 3; [, p] = cstr(body, p); [, p] = cstr(body, p);
+    const { dcs, sm } = this._sm(body, p), k = this._tagKey(dcs, sm);
+    if (k && this.rjOut.length < 200000) this.rjOut.push(k);
+  }
+  _tagKey(dcs, sm) {
+    if (!sm || !sm.length) return null;
+    let txt;
+    if ((dcs & 0x0f) === 8) { const le = Buffer.allocUnsafe(sm.length & ~1); for (let i = 0; i + 1 < sm.length; i += 2) { le[i] = sm[i + 1]; le[i + 1] = sm[i]; } txt = le.toString('utf16le'); }
+    else txt = sm.toString('latin1');
+    const mt = TAG.exec(txt); return mt ? mt[1] + mt[2] : null;
+  }
+  // Markers another vendor rejected: a misroute already counted for one of them becomes a failover
+  rejectedElsewhere(keys) {
+    for (const k of keys) {
+      const cell = this.misKeys.get(k);
+      if (cell) { this.misKeys.delete(k); cell.mis--; cell.fo++; cell.foRej++; this.rtMis--; this.rtFo++; this.rtFoRej++; this.rtSamples = this.rtSamples.filter(s => s.key !== k); continue; }
+      this.rjIn.add(k);
+    }
+    if (this.rjIn.size > 3000000) this.rjIn.clear();
+  }
+
   _countResp(st) { const k = hex8(st); this.respBy[k] = (this.respBy[k] || 0) + 1; this.M.respBy[k] = (this.M.respBy[k] || 0) + 1; }
 
   _submit(c, seq, body) {
@@ -344,14 +370,14 @@ class MockSmsc extends EventEmitter {
     const now = Date.now();
     const se = this.o.submitErr;
     if (se && (se.firstN ? this.seLeft > 0 && this.seLeft-- > 0 : Math.random() * 100 < se.pct)) {
-      this._countResp(se.status);
+      this._countResp(se.status); this._rejected(body);
       const r = respWithCstr(CMD.submit_sm, se.status, seq, '');
       if (this.o.respDelay) setTimeout(() => this._write(c, r, t0), this.o.respDelay); else this._write(c, r, t0);
       return;
     }
     if (this.o.maxTps) {
       if (now - this.secStart >= 1000) { this.secStart = now; this.secCount = 0; }
-      if (++this.secCount > this.o.maxTps) { this.stats.throttled++; this.M.throttled++; this._countResp(ST.RTHROTTLED); return this._write(c, respWithCstr(CMD.submit_sm, ST.RTHROTTLED, seq, ''), t0); }
+      if (++this.secCount > this.o.maxTps) { this.stats.throttled++; this.M.throttled++; this._countResp(ST.RTHROTTLED); this._rejected(body); return this._write(c, respWithCstr(CMD.submit_sm, ST.RTHROTTLED, seq, ''), t0); }
     }
     this._countResp(0);
     const id = this.nextId();
@@ -427,7 +453,7 @@ class MockSmsc extends EventEmitter {
     const prefix = R.prefixes.find(p => d.startsWith(p)) || 'other';
     const client = e2 ? e2.client : 0, k = client + '|' + prefix;
     let cell = this.rt.get(k);
-    if (!cell) this.rt.set(k, cell = { client, prefix, n: 0, dup: 0, mis: 0, fo: 0, lat: new Hist() });
+    if (!cell) this.rt.set(k, cell = { client, prefix, n: 0, dup: 0, mis: 0, fo: 0, foRej: 0, lat: new Hist() });
     // Content check: marker intact? text before it and data_coding as sent?
     const txt = decodeSm(dcs, esm, sm).text || '', rc = this.rc;
     const mt = TAG.exec(txt), markerOk = !!mt, broken = !mt && txt.includes('#T');
@@ -447,10 +473,14 @@ class MockSmsc extends EventEmitter {
     }
     if (e2 && e2.dup) { cell.dup++; return; }
     cell.n++; if (e2) cell.lat.add(e2.lat);
-    if (R.expect.size && !R.expect.has(prefix) && R.backup.has(prefix)) { cell.fo++; this.rtFo++; }
+    const key = mt ? mt[1] + mt[2] : null;
+    if (R.expect.size && !R.expect.has(prefix) && key && this.rjIn.has(key)) { this.rjIn.delete(key); cell.fo++; cell.foRej++; this.rtFo++; this.rtFoRej++; }
+    else if (R.expect.size && !R.expect.has(prefix) && R.backup.has(prefix)) { cell.fo++; this.rtFo++; }
     else if (R.expect.size && !R.expect.has(prefix)) {
       cell.mis++; this.rtMis++;
-      if (this.rtSamples.length < 20) this.rtSamples.push({ t: now, dst, client, sid: c.sid || '' });
+      // Still a misroute unless another vendor reports that it rejected this message (that report may come a moment later)
+      if (key && this.misKeys.size < 500000) this.misKeys.set(key, cell);
+      if (this.rtSamples.length < 20) this.rtSamples.push({ t: now, dst, client, sid: c.sid || '', key });
     }
   }
 

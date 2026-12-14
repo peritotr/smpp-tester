@@ -173,7 +173,7 @@ Times are UTC with milliseconds. When the test ends they are read back and the r
 
 ### Vendor submit_sm errors
 
-To test how your platform handles a vendor that rejects submits (failover, retries, vendor health), set **submit_sm errors** on the simulator or on a routing vendor: a status (OK, SYSERR 0x08, MSGQFUL 0x14, THROTTLED 0x58, SUBMITFAIL 0x45 or any hex value) and either a share of submits (100 % for a hard failure, e.g. 20 % for a partial one) or *first N* (the next N submits get it, then every submit is accepted). Rejected submits get no message_id and no DLR. *Apply* changes it while the vendor runs. Each vendor counts its responses per command_status (live table, routing report, `GET /metrics` → `submitRespByStatus`), so you can reconcile them with your platform.
+To test how your platform handles a vendor that rejects submits (failover, retries, vendor health), set **submit_sm errors** on the simulator or on a routing vendor: a status (OK, SYSERR 0x08, MSGQFUL 0x14, THROTTLED 0x58, SUBMITFAIL 0x45 or any hex value) and either a share of submits (100 % for a hard failure, e.g. 20 % for a partial one) or *first N* (the next N submits get it, then every submit is accepted). Rejected submits get no message_id and no DLR. *Apply* changes it while the vendor runs. Each vendor counts its responses per command_status (live table, routing report, `GET /metrics` → `submitRespByStatus`), so you can reconcile them with your platform. When your platform sends a rejected message on to another vendor, that vendor counts it as failover (matched by the end-to-end marker), not as a misroute, also without *Backup for*.
 
 ### Lost sessions and failed submits
 
