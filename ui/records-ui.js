@@ -25,6 +25,14 @@ window.RecordsUI = (() => {
       [t('Status changed after first DLR'), R.statusChanged == null ? '—' : N(R.statusChanged), R.statusChanged ? 'err' : ''], [t('Done date changed after first DLR'), R.doneChanged == null ? '—' : N(R.doneChanged), R.doneChanged ? 'err' : ''],
       [t('Accepted without a DLR'), N(R.missing), R.missing ? 'warn' : ''], [t('DLRs matching no submit'), N(R.unmatched), R.unmatched ? 'warn' : ''],
     ];
+    // Long messages: DLRs per message (parts with a DLR), and messages where some parts got none
+    const M = R.multipart;
+    if (M) rows.push(
+      [t('Long messages (parts)'), `${N(M.messages)} (${N(M.parts)})`],
+      [t('DLRs per message'), Object.entries(M.dlrsPerMessage).sort((a, b) => b[0] - a[0]).map(([k, n]) => t('{k} DLR: {n}', { k, n: N(n) })).join(' · ')],
+      [t('Long messages with every part\'s DLR'), N(M.allPartsDlr)],
+      [t('Long messages with missing part DLRs'), N(M.someMissing), M.someMissing ? 'warn' : ''],
+      [t('Long messages without any DLR'), N(M.noDlr), M.noDlr ? 'warn' : '']);
     const ex = R.examples || [];
     const KINDS = [['submits', t('Submits')], ['dlrs', t('DLRs received')], ['duplicates', t('Duplicate DLRs')], ['missing', t('Submits without a DLR')], ['unmatched', t('DLRs matching no submit')]];
     return `<section><h2>${esc(title)}</h2>

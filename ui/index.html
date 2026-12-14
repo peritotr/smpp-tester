@@ -162,7 +162,9 @@
         <label title="Shown in the reports list, e.g. 'v2.3 — 10k target'" data-i18n-attr="title"><span data-i18n>Test name</span> <input id="lName" placeholder="(optional)" data-i18n-attr="placeholder" spellcheck="false"></label>
         <label class="grow"><span data-i18n>Message</span> <input id="lText" value="Load test message" spellcheck="false"></label>
         <label><span data-i18n>Encoding</span> <select id="lEncoding"><option value="auto" data-i18n>Auto</option><option value="gsm7">GSM-7</option><option value="latin1">Latin-1</option><option value="ucs2">UCS-2</option></select></label>
+        <label title="How a text longer than one SMS is sent: one submit_sm per part with a UDH or SAR TLVs, or one submit_sm with the whole text in message_payload (the platform splits it)" data-i18n-attr="title"><span data-i18n>Long messages</span> <select id="lMultipart"><option value="udh" data-i18n>UDH, 8-bit reference</option><option value="udh16" data-i18n>UDH, 16-bit reference</option><option value="sar" data-i18n>SAR TLVs</option><option value="payload" data-i18n>message_payload (one submit_sm)</option></select></label>
       </div>
+      <div class="muted small" id="lTextInfo"></div>
       <div class="lgrid">
         <label title="Number of parallel binds (sessions)" data-i18n-attr="title"><span data-i18n>Sessions</span> <input id="lSessions" type="number" value="8" min="1" max="64"></label>
         <label title="Max submit_sm in flight per session without a response" data-i18n-attr="title"><span>Window</span> <input id="lWindow" type="number" value="500" min="1" max="5000"></label>
@@ -211,7 +213,7 @@
     </section>
     <div class="lbody">
       <div class="kpis">
-        <div class="kpi big"><span data-i18n>Current send rate</span><b id="kSentTps">—</b><i>TPS</i></div>
+        <div class="kpi big"><span data-i18n>Current send rate</span><b id="kSentTps">—</b><i id="kSentSub">TPS</i></div>
         <div class="kpi big"><span data-i18n>Current success rate</span><b id="kOkTps">—</b><i>TPS</i></div>
         <div class="kpi big" title="Average from the end of the ramp-up; the second figure includes the ramp-up" data-i18n-attr="title"><span data-i18n>Average after ramp-up</span><b id="kAvgTps">—</b><i id="kAvgSub">TPS</i></div>
         <div class="kpi big" title="Server: from writing the submit_sm to the socket until its response is read. Client queue: from queuing the message until it is written. Event loop: delay of the test machine's own processing." data-i18n-attr="title"><span data-i18n>Server response p50 / p95 / p99</span><b id="kLat">—</b><i id="kLatSub">ms</i></div>
@@ -237,7 +239,7 @@
       <div class="breakdown">
         <div><h3 data-i18n>Error codes</h3><table><tbody id="tErrs"><tr><td class="muted">—</td></tr></tbody></table></div>
         <div><h3 data-i18n>DLR statuses</h3><table><tbody id="tDlr"><tr><td class="muted">—</td></tr></tbody></table></div>
-        <div><h3 data-i18n>Notes</h3><p class="muted small" id="lNotes" data-i18n>Connection details come from the Server section on the left. TPS = submit_sm PDUs per second. Long text is sent in a single PDU using message_payload.</p></div>
+        <div><h3 data-i18n>Notes</h3><p class="muted small" id="lNotes" data-i18n>Connection details come from the Server section on the left. TPS = submit_sm PDUs per second; a long message counts once per part.</p></div>
       </div>
     </div>
   </div>
@@ -274,9 +276,12 @@
         <label><span>Ramp-up (s)</span> <input id="rtRamp" type="number" value="5" min="0"></label>
         <label><span data-i18n>DLR wait (s)</span> <input id="rtDlrWait" type="number" value="15" min="0"></label>
         <label class="grow"><span data-i18n>Message</span> <input id="rtText" value="Routing test" spellcheck="false"></label>
+        <label><span data-i18n>Encoding</span> <select id="rtEncoding"><option value="auto" data-i18n>Auto</option><option value="gsm7">GSM-7</option><option value="ucs2">UCS-2</option></select></label>
+        <label title="How a text longer than one SMS is sent: one submit_sm per part with a UDH or SAR TLVs, or one submit_sm with the whole text in message_payload (the platform splits it)" data-i18n-attr="title"><span data-i18n>Long messages</span> <select id="rtMultipart"><option value="udh" data-i18n>UDH, 8-bit reference</option><option value="udh16" data-i18n>UDH, 16-bit reference</option><option value="sar" data-i18n>SAR TLVs</option><option value="payload" data-i18n>message_payload (one submit_sm)</option></select></label>
         <label class="check"><input id="rtDlr" type="checkbox" checked> <span data-i18n>Request DLR</span></label>
         <label class="check" title="One row per submit (with its message_id) and per DLR received, saved with the report as CSV; the report lists messages with more than one DLR and messages without one" data-i18n-attr="title"><input id="rtRecord" type="checkbox" checked> <span data-i18n>Record every submit and DLR</span></label>
       </div>
+      <div class="muted small" id="rtTextInfo"></div>
       <div class="opts">
         <span id="rtPhase" class="muted"></span>
         <span class="spacer"></span>
@@ -310,6 +315,7 @@
 <script src="i18n.js"></script>
 <script src="web-api.js"></script>
 <script src="submit-err.js"></script>
+<script src="sms-info.js"></script>
 <script src="renderer.js"></script>
 <script src="load.js"></script>
 <script src="routing.js"></script>

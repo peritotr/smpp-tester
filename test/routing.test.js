@@ -270,3 +270,19 @@ test('failover after a reject: messages vendor A rejected (0x08) that arrive at 
   assert.equal(B.misroute, 0, 'none left as misroute');
   assert.equal(B.failover, rejected); assert.equal(B.failoverAfterReject, rejected);
 });
+
+test('routing test: long UCS-2 text in 3 parts, each vendor reassembles it and the text matches', async () => {
+  const rp = freePort(), va = freePort(), vb = freePort();
+  const router = miniRouter({ port: rp, routes: [{ prefix: '9053', to: `127.0.0.1:${va}:vendA:pw` }, { prefix: '9054', to: `127.0.0.1:${vb}:vendB:pw` }] });
+  const r = new RoutingRun(spawn);
+  const done = new Promise(res => r.on('done', res));
+  await r.start({ duration: 3, ramp: 0, dlr: true, dlrWait: 3, respTimeout: 3, text: 'Merhaba ğüşıöç ĞÜŞİÖÇ dünya. '.repeat(6).slice(0, 150), multipart: 'udh',
+    vendors: [{ name: 'A', port: va, systemId: 'vendA', password: 'pw', prefixes: '9053', dlrDelay: 100 }, { name: 'B', port: vb, systemId: 'vendB', password: 'pw', prefixes: '9054', dlrDelay: 100 }],
+    clients: [{ name: 'C1', host: '127.0.0.1', port: rp, systemId: 'c1', sessions: 2, window: 30, tps: 60, dst: '9053XXXXXXXX, 9054XXXXXXXX' }] });
+  const rep = await done; router.close();
+  for (const v of rep.vendors) {
+    assert.ok(v.multipart.reassembled > 10, JSON.stringify(v.multipart));
+    assert.equal(v.multipart.textOk, v.multipart.reassembled); assert.equal(v.multipart.textBad, 0); assert.equal(v.multipart.dcsBadRoute, 0);
+    assert.equal(v.multipart.parts, v.multipart.reassembled * 3);
+  }
+});

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.17.0
+
+- **Long messages in parts.** A text longer than one SMS is split into parts: GSM-7 160 septets in one part, 153 per part (an extension character such as € counts 2 and is never split); UCS-2 70 characters, 67 per part (a surrogate pair is never split). Each part is its own submit_sm with a UDH (8-bit reference `05 00 03`, the default, or 16-bit `06 08 04`), or with the SAR TLVs (0x020C / 0x020E / 0x020F). The reference goes up by one per message; all parts of a message go on the same session, in order. *message_payload* keeps the old behaviour: one submit_sm with the whole text and sm_length 0
+- *Long messages* and *Encoding* in the Load test and the Routing test; the encoding, character count and number of parts are shown under the text. The end-to-end marker always goes whole in the last part
+- TPS counts submit_sm PDUs (parts); the live rate and the report also show messages per second. The report lists messages sent, submit_sm sent (parts) and parts accepted. A *total* run sends that many messages
+- Submits CSV: new columns `client_ref`, `msg_ref`, `part_seq`, `part_total`, `data_coding`, with the message_id of every part. The per-message records summary adds DLRs per message, long messages with every part's DLR, with missing part DLRs and without any
+- Vendor simulator: puts the parts back together (UDH 8/16-bit or SAR) before the end-to-end and routing checks, and counts parts, reassembled messages, text and data_coding as sent, duplicate, out-of-order and incomplete parts (in the routing report under *Received*, and in the simulator status line). Every part still gets its own message_id and DLR
+
 ## 1.16.1
 
 - **Failover after a reject.** When one vendor rejects a submit (an error set with *submit_sm errors*, or its TPS limit) and the same message then arrives at another vendor, that vendor counts it as **Failover**, not Misrouted, even without *Backup for*. The vendors match the message by its end-to-end marker. The routing report shows how many of a vendor's failovers came after a reject on another vendor

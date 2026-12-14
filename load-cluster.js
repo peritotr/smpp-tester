@@ -29,8 +29,8 @@ function workerCount(test) {
 // Split n into k parts as evenly as possible
 const split = (n, k) => Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
 
-const SUM_G = ['sent', 'ok', 'err', 'timeouts', 'throttled', 'retries', 'dlr', 'dlrOk', 'dlrFail', 'windowFullMs', 'dlrRejected', 'retryDropped', 'sessionClosed', 'lateResp', 'disconnects', 'reconnects'];
-const SUM_ROW = ['target', 'bound', 'toTps', 'sentTps', 'okTps', 'errTps', 'thrTps', 'dlrTps', 'inflight', 'bp'];
+const SUM_G = ['sent', 'msgs', 'ok', 'err', 'timeouts', 'throttled', 'retries', 'dlr', 'dlrOk', 'dlrFail', 'windowFullMs', 'dlrRejected', 'retryDropped', 'sessionClosed', 'lateResp', 'disconnects', 'reconnects'];
+const SUM_ROW = ['target', 'bound', 'toTps', 'sentTps', 'msgTps', 'okTps', 'errTps', 'thrTps', 'dlrTps', 'inflight', 'bp'];
 
 class LoadCluster extends EventEmitter {
   constructor(n) { super(); this.n = n; this.running = false; }
@@ -199,6 +199,8 @@ class LoadCluster extends EventEmitter {
     out.bound = T.reduce((a, x) => a + (x.bound || 0), 0);
     out.secs = Math.max(0, ...T.map(x => x.secs || 0));
     out.avgTps = out.sent / Math.max(out.secs, 0.001);
+    out.avgMsgTps = out.msgs / Math.max(out.secs, 0.001);
+    if (T[0]) { out.partsPerMsg = T[0].partsPerMsg; out.multipart = T[0].multipart; out.dataCoding = T[0].dataCoding; }
     const st = T.map(x => x.steadyTps).filter(v => v != null);
     out.steadyTps = st.length ? st.reduce((a, b) => a + b, 0) : null; out.steadySecs = Math.max(0, ...T.map(x => x.steadySecs || 0));
     const lat = new Hist(), q = new Hist(); for (const x of T) if (x.h) { lat.merge(Hist.from(x.h.lat)); q.merge(Hist.from(x.h.q)); }
