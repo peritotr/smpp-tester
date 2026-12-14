@@ -138,7 +138,7 @@ class MockSmsc extends EventEmitter {
     this.emit('log', s ? msg('submit_sm errors: {status} for {what}', { status: hex8(s.status), what: s.firstN ? `the next ${s.firstN} submits` : `${s.pct}% of submits` }) : msg('submit_sm errors off: every submit is accepted', {}));
   }
   setRouting(r) { this._evClose(); this.o.routing = routingOpts(r); this._rtReset(); this._evOpen(); }
-  _rtReset() { this.respBy = {}; this.rjOut = []; this.rjIn = new Set(); this.misKeys = new Map(); this.rtFoRej = 0; this.rt = new Map(); this.rtMis = 0; this.rtFo = 0; this.rtSamples = []; this.rc = { marked: 0, unmarked: 0, broken: 0, textChanged: 0, dcsChanged: 0 }; this.rcSamples = []; }
+  _rtReset() { this.mp = { parts: 0, reassembled: 0, textOk: 0, textBad: 0, dcsOk: 0, dcsBad: 0, dcsBadRoute: 0, dupParts: 0, outOfOrder: 0, badSeq: 0, incomplete: 0, missingParts: 0 }; this.mpOpen = new Map(); this.respBy = {}; this.rjOut = []; this.rjIn = new Set(); this.misKeys = new Map(); this.rtFoRej = 0; this.rt = new Map(); this.rtMis = 0; this.rtFo = 0; this.rtSamples = []; this.rc = { marked: 0, unmarked: 0, broken: 0, textChanged: 0, dcsChanged: 0 }; this.rcSamples = []; }
 
   // Routing test evidence: one CSV row per message this vendor received, gzipped in the background. The file is a
   // series of gzip members (valid gzip; Node's gunzip reads it whole).
@@ -254,7 +254,8 @@ class MockSmsc extends EventEmitter {
     let retryWaiting = 0;
     for (const S of D.sids.values()) { if (S.pending) bySid[S.sid] = S.pending; retryWaiting += S.retry.size; }
     const r = this.sec.resp.summary(); this.sec.resp = new Hist();
-    this.emit('stats', { ...this.stats, msgTotal: this.msgTotal, conns: [...this.conns].filter(c => c.bound).length,
+    if (this.mpOpen) this._partSweep(Date.now());
+    this.emit('stats', { ...this.stats, msgTotal: this.msgTotal, conns: [...this.conns].filter(c => c.bound).length, multipart: this.mp ? { ...this.mp, open: this.mpOpen.size } : null,
       dlrPending: D.pending, dlrPendingBySid: bySid, dlrRetryWaiting: retryWaiting,
       dlrRedelivered: M.redelivered, dlrDuplicates: { sent: { ...M.dupSent }, confirmed: { ...M.dupConf } }, dlrExpired: M.expired, dlrDropped: M.dropped, dlrRetried: M.retried,
       dlrRejected: Object.values(M.rejectedByCode).reduce((a, b) => a + b, 0), dlrPermanentFailed: M.permanentFailed,
@@ -398,9 +399,18 @@ class MockSmsc extends EventEmitter {
     const esm = body[p]; p += 3;            // esm, protocol, priority
     [, p] = cstr(body, p); [, p] = cstr(body, p); // schedule, validity
     const reg = body[p] & 0x03;
-    const { dcs, sm } = this._sm(body, p);
-    const e2 = this._e2e(dcs, sm, now);
-    if (this.o.routing) this._route(c, dst, src, id, dcs, esm, sm, e2, now);
+    const { dcs, sm, sar } = this._sm(body, p);
+    const pt = this._partOf(esm, sm, sar);
+    if (!pt) {
+      const e2 = this._e2e(dcs, sm, now);
+      if (this.o.routing) this._route(c, dst, src, id, dcs, esm, sm, e2, now);
+    } else {
+      const whole = this._part(c, pt, src, dst, dcs, now);
+      if (whole) {
+        const e2 = this._e2e(whole.dcs, whole.sm, now);
+        if (this.o.routing) this._route(c, dst, src, id, whole.dcs, 0, whole.sm, e2, now, whole);
+      }
+    }
     // Keep a copy for the "Vendor messages" list: what arrived, from which account, in which encoding
     this.msgs[this.msgHead] = { t: now, sid: c.sid || '', src, srcTon, dst, dstTon, esm, dcs, reg, id, sm: Buffer.from(sm) };
     this.msgHead = (this.msgHead + 1) % KEEP; this.msgTotal++;
@@ -413,10 +423,56 @@ class MockSmsc extends EventEmitter {
     let q = p + 1;                         // replace_if_present
     q++; const dcs = body[q++]; q++;       // data_coding, sm_default_msg_id
     const len = body[q++]; let sm = body.subarray(q, q + len); q += len;
-    if (!len) {
-      while (q + 4 <= body.length) { const tag = body.readUInt16BE(q), l = body.readUInt16BE(q + 2); if (tag === 0x0424) { sm = body.subarray(q + 4, q + 4 + l); break; } q += 4 + l; }
+    let sar = null, payload = false;
+    // TLVs: message_payload (0x0424), SAR reference / total / sequence (0x020C / 0x020E / 0x020F)
+    while (q + 4 <= body.length) {
+      const tag = body.readUInt16BE(q), l = body.readUInt16BE(q + 2), v = q + 4;
+      if (tag === 0x0424 && !len) { sm = body.subarray(v, v + l); payload = true; }
+      else if (tag === 0x020c && l === 2) (sar = sar || {}).ref = body.readUInt16BE(v);
+      else if (tag === 0x020e && l === 1) (sar = sar || {}).total = body[v];
+      else if (tag === 0x020f && l === 1) (sar = sar || {}).seq = body[v];
+      q = v + l;
     }
-    return { dcs: dcs || 0, sm };
+    return { dcs: dcs || 0, sm, sar, payload };
+  }
+
+  // A part of a long message (UDH with an 8- or 16-bit reference, or SAR TLVs): null for a single message
+  _partOf(esm, sm, sar) {
+    if (esm & 0x40 && sm.length > 1) {
+      const udhl = sm[0]; let i = 1;
+      while (i + 1 < 1 + udhl) {
+        const ie = sm[i], l = sm[i + 1], v = i + 2;
+        if (ie === 0x00 && l === 3) return { ref: sm[v], total: sm[v + 1], seq: sm[v + 2], data: sm.subarray(1 + udhl), how: 'udh8' };
+        if (ie === 0x08 && l === 4) return { ref: sm.readUInt16BE(v), total: sm[v + 2], seq: sm[v + 3], data: sm.subarray(1 + udhl), how: 'udh16' };
+        i = v + l;
+      }
+      return null;
+    }
+    if (sar && sar.total > 1 && sar.seq >= 1) return { ref: sar.ref, total: sar.total, seq: sar.seq, data: sm, how: 'sar' };
+    return null;
+  }
+
+  // Collect the parts; when all are in, the whole message goes through the end-to-end and routing checks
+  _part(c, pt, src, dst, dcs, now) {
+    const M = this.mp, key = (c.sid || '') + '|' + src + '|' + dst + '|' + pt.how + '|' + pt.ref + '|' + pt.total;
+    M.parts++;
+    let m = this.mpOpen.get(key);
+    if (!m) this.mpOpen.set(key, m = { t: now, total: pt.total, parts: new Map(), last: 0, dcs, dcsSame: true });
+    if (pt.seq > pt.total || pt.seq < 1) { M.badSeq++; return null; }
+    if (m.parts.has(pt.seq)) { M.dupParts++; return null; }
+    if (pt.seq !== m.last + 1) M.outOfOrder++;
+    m.last = pt.seq; m.parts.set(pt.seq, Buffer.from(pt.data));
+    if (dcs !== m.dcs) m.dcsSame = false;
+    if (m.parts.size < m.total) return null;
+    this.mpOpen.delete(key);
+    const sm = Buffer.concat([...Array(m.total)].map((_, i) => m.parts.get(i + 1)));
+    M.reassembled++;
+    if (m.dcsSame) M.dcsOk++; else M.dcsBad++;
+    return { sm, dcs: m.dcs, dcsSame: m.dcsSame };
+  }
+  // Long messages whose parts stopped coming (2 minutes after the first part) are incomplete
+  _partSweep(now) {
+    for (const [k, m] of this.mpOpen) if (now - m.t > 120000) { this.mpOpen.delete(k); this.mp.incomplete++; this.mp.missingParts += m.total - m.parts.size; }
   }
 
   // Newest first, decoded, filtered by q (number, account, message id or text; case-insensitive)
@@ -448,7 +504,7 @@ class MockSmsc extends EventEmitter {
   }
 
   // Routing test: count the message under client × prefix; a prefix this vendor should not get is a misroute
-  _route(c, dst, src, id, dcs, esm, sm, e2, now) {
+  _route(c, dst, src, id, dcs, esm, sm, e2, now, whole) {
     const R = this.o.routing, d = normNum(dst);
     const prefix = R.prefixes.find(p => d.startsWith(p)) || 'other';
     const client = e2 ? e2.client : 0, k = client + '|' + prefix;
@@ -459,6 +515,7 @@ class MockSmsc extends EventEmitter {
     const mt = TAG.exec(txt), markerOk = !!mt, broken = !mt && txt.includes('#T');
     const at = mt ? mt.index : broken ? txt.indexOf('#T') : txt.length, body = txt.slice(0, at).replace(/ $/, '');
     const textOk = R.text == null || body === R.text, dcsOk = R.dcs == null || dcs === R.dcs;
+    if (whole && !(e2 && e2.dup)) { if (textOk) this.mp.textOk++; else this.mp.textBad++; if (!dcsOk || !whole.dcsSame) this.mp.dcsBadRoute++; }
     if (!(e2 && e2.dup)) {
       if (markerOk) rc.marked++; else if (broken) rc.broken++; else rc.unmarked++;
       if (!textOk) rc.textChanged++;

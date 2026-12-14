@@ -13,6 +13,26 @@ const STATUS_NAME = {}; for (const [k, v] of Object.entries(defs.errors)) STATUS
 const sname = s => STATUS_NAME[s] || '0x' + s.toString(16).padStart(8, '0');
 const THROTTLE = new Set([0x58, 0x14]); // ESME_RTHROTTLED, ESME_RMSGQFUL
 
+// Split text into submit_sm parts. GSM-7 counts septets (an extension character is 2), UCS-2 counts 2 bytes per
+// UTF-16 unit (a surrogate pair is 4 and never split). tail (the end-to-end marker) is one unit that is never split.
+// One part: GSM-7 160, UCS-2 70, Latin-1 140. Parts: GSM-7 153 / UCS-2 67 with an 8-bit reference or SAR, 152 / 66 with 16-bit.
+function splitParts(body, tail, enc, mode) {
+  const encode = require('./smpp-core').__encodeText;
+  const len = x => encode(x, enc).length;
+  const all = body + tail;
+  if (mode === 'payload' || len(all) <= (enc === 'gsm7' ? 160 : 140)) return [all];
+  const max = mode === 'udh16' ? (enc === 'gsm7' ? 152 : 132) : (enc === 'gsm7' ? 153 : 134);
+  const units = Array.from(body); if (tail) units.push(tail);
+  const parts = []; let cur = '', curLen = 0;
+  for (const u of units) {
+    const l = len(u);
+    if (curLen + l > max && cur) { parts.push(cur); cur = ''; curLen = 0; }
+    cur += u; curLen += l;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
 // Min-heap on .due (throttled submits waiting for their retry)
 class DueHeap {
   constructor() { this.a = []; }
@@ -111,7 +131,7 @@ class LoadEngine extends EventEmitter {
       catch (e) { this.emit('log', msg('Per-message records not written: {msg}', { msg: e.message })); }
     }
     this.sessions = []; this.rr = 0;
-    this.G = { sent: 0, ok: 0, err: 0, timeouts: 0, sessionClosed: 0, lateResp: 0, disconnects: 0, reconnects: 0, fails: {}, throttled: 0, retries: 0, dlr: 0, dlrOk: 0, dlrFail: 0, dlrUnmatched: 0, windowFullMs: 0, errs: {}, dlrStats: {}, okByDst: {} };
+    this.G = { sent: 0, msgs: 0, ok: 0, err: 0, timeouts: 0, sessionClosed: 0, lateResp: 0, disconnects: 0, reconnects: 0, fails: {}, throttled: 0, retries: 0, dlr: 0, dlrOk: 0, dlrFail: 0, dlrUnmatched: 0, windowFullMs: 0, errs: {}, dlrStats: {}, okByDst: {} };
     this.unmatchedIds = [];
     this.S = this._emptySec();
     this.latAll = new Hist(); this.dlrAll = new Hist(); this.qAll = new Hist();
@@ -184,37 +204,52 @@ class LoadEngine extends EventEmitter {
     this.oIdx = 0;
     const enc = a.enc;
     const PDU = smpp.PDU;
-    // Long text goes as a single submit_sm with message_payload (in a load test, one PDU = one message)
     const encode = require('./smpp-core').__encodeText;
     // End-to-end measurement: #T<13-digit epoch ms><7-digit counter> is appended; the vendor side picks it up
     const ZERO = '#T' + '0'.repeat(20);
-    const text = (t.text || 'Load test') + (t.e2e ? ' ' + ZERO : '');
-    const msg = encode(text, enc);
+    const body = t.text || 'Load test';
     this.e2eCounter = 0;
+    // Long text: one submit_sm per part with a UDH (8- or 16-bit reference) or SAR TLVs, or one submit_sm with
+    // message_payload. The marker always stays whole, in the last part.
+    const mode = { udh16: 'udh16', sar: 'sar', payload: 'payload' }[t.multipart] || 'udh';
+    const P = splitParts(body, t.e2e ? ' ' + ZERO : '', enc, mode);
+    this.partsPerMsg = P.length; this.multiMode = P.length > 1 || mode === 'payload' ? mode : null; this.dcs = a.dcs;
+    this.mref = ((Number(this.t.shardTag) || 0) * 4099 + (Number(this.t.clientTag) || 0) * 257) & 0xffff;
+    const UDH_SENT = 0xab, SAR_SENT = 0xabcd;
     this.templates = dsts.map(dst => {
-      const params = {
-        source_addr_ton: Number(t.srcTon || 0), source_addr_npi: Number(t.srcNpi || 0), source_addr: t.src || '',
-        dest_addr_ton: Number(t.dstTon || 1), dest_addr_npi: Number(t.dstNpi || 1), destination_addr: dst,
-        registered_delivery: t.dlr ? 1 : 0, data_coding: a.dcs, esm_class: 0,
-      };
-      if (msg.length <= (enc === 'gsm7' ? 160 : 140)) params.short_message = msg;
-      else { params.short_message = Buffer.alloc(0); params.message_payload = msg; }
-      const pdu = new PDU('submit_sm', params); pdu.sequence_number = 1;
-      const buf = pdu.toBuffer();
-      // Find the offsets of the X characters in the recipient so they can be randomised per message
-      const xs = [];
-      if (dst.includes('X') || dst.includes('x')) {
-        const at = buf.indexOf(Buffer.from(dst + '\0', 'latin1'), 16);
-        if (at > 0) for (let i = 0; i < dst.length; i++) if (dst[i] === 'X' || dst[i] === 'x') xs.push(at + i);
-      }
-      let tagOff = -1;
-      if (t.e2e) {
-        tagOff = buf.lastIndexOf(encode(ZERO, enc));
-        if (tagOff > 0) tagOff += enc === 'ucs2' ? 4 : 2; // first digit after '#T'
-      }
-      // Where the recipient is in the PDU (for the per-message records)
-      const dstAt = buf.indexOf(Buffer.from(dst + '\0', 'latin1'), 16);
-      return { buf, xs, tagOff, ucs2: enc === 'ucs2', dstAt, dstLen: dst.length };
+      const parts = P.map((txt, k) => {
+        const data = encode(txt, enc);
+        const params = {
+          source_addr_ton: Number(t.srcTon || 0), source_addr_npi: Number(t.srcNpi || 0), source_addr: t.src || '',
+          dest_addr_ton: Number(t.dstTon || 1), dest_addr_npi: Number(t.dstNpi || 1), destination_addr: dst,
+          registered_delivery: t.dlr ? 1 : 0, data_coding: a.dcs, esm_class: 0,
+        };
+        let udh = null;
+        if (mode === 'payload') { params.short_message = Buffer.alloc(0); params.message_payload = data; }
+        else if (P.length === 1) params.short_message = data;
+        else if (mode === 'sar') { params.short_message = data; params.sar_msg_ref_num = SAR_SENT; params.sar_total_segments = P.length; params.sar_segment_seqnum = k + 1; }
+        else {
+          udh = mode === 'udh16' ? Buffer.from([6, 8, 4, UDH_SENT, UDH_SENT, P.length, k + 1]) : Buffer.from([5, 0, 3, UDH_SENT, P.length, k + 1]);
+          params.short_message = Buffer.concat([udh, data]); params.esm_class = 0x40;
+        }
+        const pdu = new PDU('submit_sm', params); pdu.sequence_number = 1;
+        const buf = pdu.toBuffer();
+        // Where the reference number goes, per message
+        let refAt = -1;
+        if (udh) refAt = buf.indexOf(Buffer.concat([udh, data.subarray(0, 4)]), 16) + 3;
+        else if (mode === 'sar' && P.length > 1) refAt = buf.indexOf(Buffer.from([0x02, 0x0c, 0x00, 0x02, 0xab, 0xcd]), 16) + 4;
+        // Offsets of the X characters in the recipient, randomised per message (the same digits in every part)
+        const xs = [];
+        const dstAt = buf.indexOf(Buffer.from(dst + '\0', 'latin1'), 16);
+        if (dstAt > 0) for (let i = 0; i < dst.length; i++) if (dst[i] === 'X' || dst[i] === 'x') xs.push(dstAt + i);
+        let tagOff = -1;
+        if (t.e2e && k === P.length - 1) {
+          tagOff = buf.lastIndexOf(encode(ZERO, enc));
+          if (tagOff > 0) tagOff += enc === 'ucs2' ? 4 : 2; // first digit after '#T'
+        }
+        return { buf, xs, tagOff, refAt, ucs2: enc === 'ucs2', dstAt, dstLen: dst.length };
+      });
+      return { parts, dstAt: parts[0].dstAt, dstLen: dst.length };
     });
   }
 
@@ -405,7 +440,7 @@ class LoadEngine extends EventEmitter {
 
   _queueRaw(st, r) { st.out.push(r); if (!st.flushQ) { st.flushQ = true; setImmediate(() => { st.flushQ = false; this._flush(st); }); } }
 
-  _emptySec() { return { sent: 0, ok: 0, err: 0, thr: 0, dlr: 0, bp: 0, lat: new Hist(), q: new Hist(), dlrLat: new Hist() }; }
+  _emptySec() { return { sent: 0, msgs: 0, ok: 0, err: 0, thr: 0, dlr: 0, bp: 0, lat: new Hist(), q: new Hist(), dlrLat: new Hist() }; }
 
   // Token bucket: accrue permits every 2 ms and send while the window has room
   _pump() {
@@ -418,9 +453,9 @@ class LoadEngine extends EventEmitter {
     const rate = target * rampF * this.rateFactor;
     if (!this.rampEnd && rampF >= 1) this.rampEnd = { t, sent: this.G.sent };
     // Up to 200 ms of permits carry over, so a short stall of the event loop is made up afterwards
-    this.allow = Math.min(this.allow + rate * el / 1000, Math.max(1, rate * 0.2));
+    this.allow = Math.min(this.allow + rate * el / 1000, Math.max(this.partsPerMsg, rate * 0.2));
 
-    const doneNew = (this.t.total && this.G.sent - this.G.retries >= this.t.total) || (this.t.duration && elapsed >= this.t.duration * 1000);
+    const doneNew = (this.t.total && this.G.msgs >= this.t.total) || (this.t.duration && elapsed >= this.t.duration * 1000);
     if (doneNew && this.retryQ.size && this.t.retryThrottle) {
       if (!this.doneAt) this.doneAt = t;
       else if (t - this.doneAt > this.t.retryGrace * 1000) {
@@ -432,17 +467,19 @@ class LoadEngine extends EventEmitter {
     }
     if (doneNew && !this.retryQ.size) return this._finishSending();
 
-    const n = this.sessions.length; let blocked = false;
+    // The rate counts submit_sm PDUs: a message of k parts takes k permits, and all its parts go on one session, in order
+    const n = this.sessions.length, np = this.partsPerMsg; let blocked = false;
     while (this.allow >= 1) {
+      const due = this.retryQ.size && this.retryQ.top().due <= t;
+      const need = due ? 1 : np;
+      if (!due && (doneNew || this.allow < np)) break;
       let st = null;
-      for (let k = 0; k < n; k++) { const c = this.sessions[(this.rr + k) % n]; if (c.bound && !c.wblocked && c.inflight < this.t.window) { st = c; this.rr = (this.rr + k + 1) % n; break; } }
+      for (let k = 0; k < n; k++) { const c = this.sessions[(this.rr + k) % n]; if (c.bound && !c.wblocked && (c.inflight + need <= this.t.window || (!c.inflight && need > this.t.window))) { st = c; this.rr = (this.rr + k + 1) % n; break; } }
       if (!st) { blocked = true; break; }
       // A throttled submit whose wait is over goes first; it may go out on another session (also after a reconnect)
-      const due = this.retryQ.size && this.retryQ.top().due <= t ? this.retryQ.pop() : null;
-      if (due) { this.G.retries++; this._send(st, due); this.allow--; continue; }
-      if (doneNew) break;
-      if (this.t.total && this.G.sent - this.G.retries >= this.t.total) break;
-      this._send(st); this.allow--;
+      if (due) { this.G.retries++; this._send(st, this.retryQ.pop()); this.allow--; continue; }
+      if (this.t.total && this.G.msgs >= this.t.total) break;
+      this._send(st); this.allow -= np;
     }
     if (blocked) this.G.windowFullMs += el;
     for (const st of this.sessions) this._flush(st);
@@ -471,36 +508,43 @@ class LoadEngine extends EventEmitter {
     if (retry) return this._resend(st, retry);
     const ti = this.order[this.oIdx]; this.oIdx = (this.oIdx + 1) % this.order.length;
     // Client message reference: the end-to-end marker when there is one, otherwise worker-counter
-    let ref = this.t.recordPart + '-' + (this.G.sent + 1);
-    const tp = this.templates[ti];
-    const b = Buffer.from(tp.buf);
-    for (const o of tp.xs) b[o] = 48 + ((Math.random() * 10) | 0);
-    if (tp.tagOff > 0) {
+    let ref = this.t.recordPart + '-' + (this.G.msgs + 1);
+    const T = this.templates[ti], P = T.parts, np = P.length;
+    const mref = np > 1 ? (this.mref = (this.mref + 1) & (this.multiMode === 'udh' ? 0xff : 0xffff)) : 0;
+    const digitsX = P[0].xs.map(() => 48 + ((Math.random() * 10) | 0));
+    let digits = null;
+    if (P[np - 1].tagOff > 0) {
       // 7 digits: [client tag][worker tag] + counter, so markers stay unique across clients and worker threads
       const sh = this.t.shardTag, c = this.e2eCounter++;
       const ctr = this.t.clientTag ? this.t.clientTag * 1e6 + (sh ? sh * 1e5 + c % 1e5 : c % 1e6) : (sh ? sh * 1e6 + c % 1e6 : c % 1e7);
-      const digits = String(Date.now()).padStart(13, '0') + String(ctr).padStart(7, '0'); ref = 'T' + digits;
-      if (tp.ucs2) for (let i = 0; i < 20; i++) b[tp.tagOff + i * 2 + 1] = digits.charCodeAt(i);
-      else b.write(digits, tp.tagOff, 'latin1');
+      digits = String(Date.now()).padStart(13, '0') + String(ctr).padStart(7, '0'); ref = 'T' + digits;
     }
-    let seq = ++st.s.sequence; if (seq > 0x7ffffff0) { st.s.sequence = 1; seq = 1; }
-    b.writeUInt32BE(seq, 12);
-    // tq: queued now; tw: set when the bytes are handed to the socket (_flush)
-    const rec = { tq: now(), tw: 0, ti, att: 1 };
-    if (this.t.retryThrottle) rec.b = b;
-    if (this.rec) { rec.seq = seq; rec.ref = ref; rec.dst = tp.dstAt > 0 ? b.toString('latin1', tp.dstAt, tp.dstAt + tp.dstLen) : this.dsts[ti]; }
-    st.inflight++; st.sent.set(seq, rec);
-    st.out.push(b); st.outRecs.push(rec);
-    this.G.sent++; this.S.sent++;
+    const tq = now();
+    for (let k = 0; k < np; k++) {
+      const tp = P[k], b = Buffer.from(tp.buf);
+      for (let i = 0; i < tp.xs.length; i++) b[tp.xs[i]] = digitsX[i];
+      if (tp.refAt > 0) { if (this.multiMode === 'udh') b[tp.refAt] = mref; else b.writeUInt16BE(mref, tp.refAt); }
+      if (digits && tp.tagOff > 0) {
+        if (tp.ucs2) for (let i = 0; i < 20; i++) b[tp.tagOff + i * 2 + 1] = digits.charCodeAt(i);
+        else b.write(digits, tp.tagOff, 'latin1');
+      }
+      let seq = ++st.s.sequence; if (seq > 0x7ffffff0) { st.s.sequence = 1; seq = 1; }
+      b.writeUInt32BE(seq, 12);
+      // tq: queued now; tw: set when the bytes are handed to the socket (_flush)
+      const rec = { tq, tw: 0, ti, att: 1 };
+      if (this.t.retryThrottle) rec.b = b;
+      if (this.rec) { rec.seq = seq; rec.ref = ref; rec.dst = tp.dstAt > 0 ? b.toString('latin1', tp.dstAt, tp.dstAt + tp.dstLen) : this.dsts[ti]; if (np > 1) { rec.mref = mref; rec.part = k + 1; rec.parts = np; } }
+      st.inflight++; st.sent.set(seq, rec);
+      st.out.push(b); st.outRecs.push(rec);
+    }
+    this.G.sent += np; this.S.sent += np; this.G.msgs++; this.S.msgs++;
   }
-
-  // The same submit_sm again (same text, recipient and marker), with a new sequence number
   _resend(st, it) {
     const b = Buffer.from(it.b);
     let seq = ++st.s.sequence; if (seq > 0x7ffffff0) { st.s.sequence = 1; seq = 1; }
     b.writeUInt32BE(seq, 12);
     const rec = { tq: now(), tw: 0, ti: it.ti, att: it.att + 1, first: it.first, b };
-    if (this.rec) { rec.seq = seq; rec.ref = it.ref; rec.dst = it.dst; }
+    if (this.rec) { rec.seq = seq; rec.ref = it.ref; rec.dst = it.dst; if (it.parts) { rec.mref = it.mref; rec.part = it.part; rec.parts = it.parts; } }
     st.inflight++; st.sent.set(seq, rec);
     st.out.push(b); st.outRecs.push(rec);
     this.G.sent++; this.S.sent++;
@@ -509,7 +553,7 @@ class LoadEngine extends EventEmitter {
   // A throttled submit waits 200, 400, 800 … ms before it goes again
   _retryLater(rec, cs) {
     const d = Math.min(this.t.retryMaxDelay, this.t.retryBase * 2 ** (rec.att - 1)) * (0.8 + 0.4 * Math.random());
-    this.retryQ.push({ due: now() + d, b: rec.b, ti: rec.ti, att: rec.att, first: rec.first || rec.tw || rec.tq, tw: rec.tw, tq: rec.tq, resp: rec.resp, ref: rec.ref, dst: rec.dst, cs, st: rec.st, seq: rec.seq });
+    this.retryQ.push({ due: now() + d, b: rec.b, ti: rec.ti, att: rec.att, first: rec.first || rec.tw || rec.tq, tw: rec.tw, tq: rec.tq, resp: rec.resp, ref: rec.ref, dst: rec.dst, mref: rec.mref, part: rec.part, parts: rec.parts, cs, st: rec.st, seq: rec.seq });
   }
   // No more retries for this one: it ends with its last error
   _retryFinal(it, st, seq, t) {
@@ -538,7 +582,7 @@ class LoadEngine extends EventEmitter {
     st.sent.delete(seq); st.inflight--;
     const t = now(), tw = rec.tw || t, lat = t - tw, q = tw - rec.tq, t0 = tw;
     this.S.lat.add(lat); this.latAll.add(lat); this.S.q.add(q); this.qAll.add(q);
-    if (this.perMsg) this.rec.submit([iso(epoch(tw)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, messageId, iso(epoch(t)), hex8(cs), seq]);
+    if (this.perMsg) this.rec.submit([iso(epoch(tw)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, messageId, iso(epoch(t)), hex8(cs), seq, rec.ref || '', rec.parts ? rec.mref : '', rec.part || 1, rec.parts || 1, this.dcs]);
     if (cs === 0) {
       this.G.ok++; this.S.ok++;
       if (rec.att > 1) this._fail(st, seq, rec, 'ok_after_retry', { cs, resp: t, messageId });
@@ -622,7 +666,7 @@ class LoadEngine extends EventEmitter {
     for (const st of this.sessions) if (st.bound) for (const [seq, rec] of st.sent) {
       if (t - rec.tq < this.t.respTimeout) break; // Map insertion order = time order
       if (!this.flags.to) { this.flags.to = true; this._event('timeout', 'First response timeout'); }
-      if (this.perMsg) this.rec.submit([iso(epoch(rec.tw || rec.tq)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, '', '', 'TIMEOUT', seq]);
+      if (this.perMsg) this.rec.submit([iso(epoch(rec.tw || rec.tq)), this.sid, this.t.sessionBase + st.i + 1, rec.dst, '', '', 'TIMEOUT', seq, rec.ref || '', rec.parts ? rec.mref : '', rec.part || 1, rec.parts || 1, this.dcs]);
       this._fail(st, seq, rec, 'timeout');
       this._lateKeep(st, seq, rec);
       st.sent.delete(seq); delete st.s._callbacks[seq]; st.inflight--; this.G.timeouts++; this.G.err++; this.S.err++; this.S.to = (this.S.to || 0) + 1;
@@ -644,7 +688,7 @@ class LoadEngine extends EventEmitter {
       target: this.tick ? Math.round(this._target(Math.max(0, el - dt * 500), true) * (this.t.ramp ? Math.min(1, Math.max(0, el - dt * 500) / (this.t.ramp * 1000)) : 1)) : 0,
       step: this.t.steps && this.tick ? Math.min(this.t.steps.length, Math.floor(Math.max(0, el - dt * 500) / 1000 / this.t.stepDur) + 1) : null,
       bound: this.sessions.filter(s => s.bound).length, windowFull: Math.round(wf * 100) / 100, toTps: (S.to || 0) / dt,
-      t: Math.round((t - this.t0) / 1000), sentTps: S.sent / dt, okTps: S.ok / dt, errTps: S.err / dt, thrTps: S.thr / dt, dlrTps: S.dlr / dt,
+      t: Math.round((t - this.t0) / 1000), sentTps: S.sent / dt, msgTps: S.msgs / dt, okTps: S.ok / dt, errTps: S.err / dt, thrTps: S.thr / dt, dlrTps: S.dlr / dt,
       inflight: this.sessions.reduce((a, s) => a + s.inflight, 0), rate: this.rateFactor,
       p50: l.p50, p95: l.p95, p99: l.p99, max: l.max, dlrP50: d.p50, dlrP95: d.p95,
       qP50: q.p50, qP95: q.p95, qP99: q.p99, loopP99: Math.round(loopP99 * 10) / 10, loopMax: Math.round(loopMax * 10) / 10, elu: Math.round(elu * 100) / 100, bp: S.bp,
@@ -703,7 +747,7 @@ class LoadEngine extends EventEmitter {
     const end = this.sendEnd || now(), secs = (end - this.t0) / 1000;
     const bound = this.sessions.filter(s => s.bound).length;
     const rs = this.rampEnd && end - this.rampEnd.t >= 1000 ? (end - this.rampEnd.t) / 1000 : 0;
-    return { ...this.G, bound, secs, avgTps: this.G.sent / Math.max(secs, 0.001),
+    return { ...this.G, bound, secs, avgTps: this.G.sent / Math.max(secs, 0.001), avgMsgTps: this.G.msgs / Math.max(secs, 0.001), partsPerMsg: this.partsPerMsg, multipart: this.multiMode, dataCoding: this.dcs,
       // Steady-state TPS: after the ramp-up (= avgTps without ramp-up); not for step tests
       steadyTps: rs && !this.t.steps ? (this.G.sent - this.rampEnd.sent) / rs : null, steadySecs: rs || 0, lat: this.latAll.summary(), dlrLat: this.dlrAll.summary(), pendingDlr: this.pendingDlr.size,
       qLat: this.qAll.summary(), loop: { p99Max: Math.round(this.loopAll.p99Max * 10) / 10, eluAvg: this.loopAll.eluN ? Math.round(this.loopAll.eluSum / this.loopAll.eluN * 100) / 100 : null, eluMax: Math.round(this.loopAll.eluMax * 100) / 100, busySecs: this.loopAll.busySecs },
@@ -764,4 +808,4 @@ class LoadEngine extends EventEmitter {
   }
 }
 
-module.exports = { LoadEngine, Hist };
+module.exports = { LoadEngine, Hist, splitParts };

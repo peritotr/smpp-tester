@@ -284,6 +284,7 @@ function renderMockStats() {
   const m = lastMockStats; if (!mockOn || !m) return;
   $('mockStats').textContent = t('Bound {conns} · received {rx}/s · throttled {thr}/s · DLR {dlr}/s · pending DLR {pend}', { conns: m.conns, rx: m.rx, thr: m.throttled, dlr: m.dlrSent, pend: m.dlrPending })
     + (m.respQueue ? ' · ' + t('queue {n}', { n: m.respQueue }) : '')
+    + (m.multipart && m.multipart.parts ? '\n' + t('Long messages: {p} parts → {m} messages', { p: m.multipart.parts, m: m.multipart.reassembled }) + (m.multipart.dupParts ? ' · ' + t('duplicate parts {n}', { n: m.multipart.dupParts }) : '') + (m.multipart.outOfOrder ? ' · ' + t('out of order {n}', { n: m.multipart.outOfOrder }) : '') + (m.multipart.incomplete || m.multipart.open ? ' · ' + t('incomplete {n}', { n: m.multipart.incomplete + m.multipart.open }) : '') : '')
     + '\nsubmit_sm_resp: ' + SubmitErr.counts(m.respByStatus) + (m.submitErr ? ' · ' + t('errors') + ': ' + SubmitErr.label(m.submitErr) : '')
     + (m.dlrRedelivered || m.dlrExpired || m.dlrDropped || m.dlrRetried ? '\n' + t('DLR redelivered {r} · retried {t} · expired {e} · dropped {d}', { r: m.dlrRedelivered || 0, t: m.dlrRetried || 0, e: m.dlrExpired || 0, d: m.dlrDropped || 0 }) : '')
     + (m.dlrDuplicates && ['exact', 'done', 'status'].some(k => m.dlrDuplicates.sent[k]) ? '\n' + t('Duplicate DLRs sent / confirmed: exact {e} · new done date {d} · UNDELIV {s}', ['exact', 'done', 'status'].reduce((o, k, i) => (o['eds'[i]] = `${m.dlrDuplicates.sent[k]} / ${m.dlrDuplicates.confirmed[k]}`, o), {})) : '')

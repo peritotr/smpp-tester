@@ -1,5 +1,5 @@
 // Load test view (uses $, val, setVal, esc, t, tm and CONN_FIELDS from renderer.js)
-const LOAD_FIELDS = ['lSrc','lSrcTon','lSrcNpi','lDst','lDstTon','lDstNpi','lText','lEncoding','lSessions','lWindow','lGwWindow','lWorkers','lRxSessions','lTps','lMode','lAmount','lRamp','lRespTimeout','lDlrWait','lDlr','lRetry','lRetryBase','lRetryMax','lRetryTries','lReconnect','lRecMax','lRecTries','lE2e','lRecord','lName','lStepStart','lStepInc','lStepDur','cP95','cP99','cE2e','cErr','cLoss','cMinTps'];
+const LOAD_FIELDS = ['lSrc','lSrcTon','lSrcNpi','lDst','lDstTon','lDstNpi','lText','lEncoding','lMultipart','lSessions','lWindow','lGwWindow','lWorkers','lRxSessions','lTps','lMode','lAmount','lRamp','lRespTimeout','lDlrWait','lDlr','lRetry','lRetryBase','lRetryMax','lRetryTries','lReconnect','lRecMax','lRecTries','lE2e','lRecord','lName','lStepStart','lStepInc','lStepDur','cP95','cP99','cE2e','cErr','cLoss','cMinTps'];
 const fmt = n => n == null || isNaN(n) ? '—' : Math.round(n).toLocaleString(I18N.locale);
 const fms = n => n == null || isNaN(n) ? '—' : (n < 10 ? n.toFixed(1) : Math.round(n).toString());
 
@@ -74,7 +74,7 @@ $('lStart').onclick = async () => {
     retryBase: Number(val('lRetryBase')) || 200, retryMaxDelay: Number(val('lRetryMax')) || 5000, retryMaxAttempts: Number(val('lRetryTries')) || 0,
     reconnect: val('lReconnect'), reconnectMaxBackoff: Number(val('lRecMax')) || 30, reconnectMaxAttempts: Number(val('lRecTries')) || 0,
     src: val('lSrc'), srcTon: val('lSrcTon'), srcNpi: val('lSrcNpi'), dst: val('lDst'), dstTon: val('lDstTon'), dstNpi: val('lDstNpi'),
-    text: val('lText'), encoding: val('lEncoding'), e2e: e2eOn,
+    text: val('lText'), encoding: val('lEncoding'), multipart: val('lMultipart') || 'udh', e2e: e2eOn,
   };
   series = []; lastResult = { cfg: { host: cfg.host, port: cfg.port, systemId: cfg.systemId }, test }; testStartedAt = new Date();
   resetKpis(); redraw();
@@ -110,6 +110,8 @@ api.on('load:tick', m => {
   lastTotals = m.totals;
   series.push(m.row);
   $('kSentTps').textContent = fmt(m.row.sentTps);
+  // Long messages: the rate counts submit_sm PDUs (parts); messages per second shown beside it
+  $('kSentSub').textContent = m.totals && m.totals.partsPerMsg > 1 ? t('TPS (parts) · {n} messages/s', { n: fmt(m.row.msgTps) }) : 'TPS';
   $('kOkTps').textContent = fmt(m.row.okTps);
   renderTotals(m.totals, m.row);
   redraw();
@@ -297,3 +299,8 @@ I18N.onChange(() => {
 updAmountLbl();
 // Restore the last used mode
 try { const m = localStorage.getItem('mode'); if (m && m !== 'single') document.querySelector(`.modes [data-mode=${m}]`).click(); } catch {}
+
+// Encoding, characters and parts of the message, as the engine will send it
+function lTextInfo() { $('lTextInfo').textContent = SmsInfo.label(val('lText') || '', val('lEncoding'), val('lMultipart'), val('lE2e')); }
+['lText', 'lEncoding', 'lMultipart', 'lE2e'].forEach(id => { $(id).addEventListener('input', lTextInfo); $(id).addEventListener('change', lTextInfo); });
+lTextInfo();

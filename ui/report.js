@@ -91,9 +91,11 @@
     .map((e, i) => ({ ...e, i })).sort((x, y) => x.t - y.t || x.i - y.i).slice(0, 300);
   html += `<div class="grid2">
     <section><h2>${esc(t('Counters'))}</h2><table class="kv"><tbody>
-      <tr><td>${esc(t('submit_sm sent'))}</td><td class="n">${N(T.sent)}</td></tr>
+      ${T.partsPerMsg > 1 || T.multipart ? `<tr><td>${esc(t('Messages sent'))}</td><td class="n">${N(T.msgs)}</td></tr>` : ''}
+      <tr><td>${esc(T.partsPerMsg > 1 ? t('submit_sm sent (parts)') : t('submit_sm sent'))}</td><td class="n">${N(T.sent)}</td></tr>
+      ${T.partsPerMsg > 1 ? `<tr><td>${esc(t('Parts accepted'))}</td><td class="n">${N(T.ok)}</td></tr>` : ''}
       <tr><td>${esc(t('Average TPS after ramp-up'))}</td><td class="n">${N(T.steadyTps)}</td></tr>
-      <tr><td>${esc(t('Average TPS incl. ramp-up'))}</td><td class="n">${N(T.avgTps)}</td></tr>
+      <tr><td>${esc(t('Average TPS incl. ramp-up'))}</td><td class="n">${N(T.avgTps)}${T.partsPerMsg > 1 ? ' · ' + esc(t('{n} messages/s', { n: N(T.avgMsgTps) })) : ''}</td></tr>
       <tr><td>${esc(t('Accepted (ESME_ROK)'))}</td><td class="n">${N(T.ok)}</td></tr>
       <tr><td>${esc(t('Throttle / retried'))}</td><td class="n">${N(T.throttled)} / ${N(T.retries)}</td></tr>
       <tr><td>${esc(t('Timeouts'))}</td><td class="n">${N(T.timeouts)}</td></tr>
@@ -121,7 +123,7 @@
     </tbody></table><table class="kv"><tbody>
       <tr><td>${esc(t('Server'))}</td><td>${esc(rep.cfg && rep.cfg.host)}:${esc(rep.cfg && rep.cfg.port)}${rep.cfg && rep.cfg.tls ? ' (TLS)' : ''}</td></tr>
       <tr><td>${esc(t('Sender → recipient'))}</td><td>${esc(test.src)} → ${esc(test.dst)}</td></tr>
-      <tr><td>${esc(t('Message / encoding'))}</td><td>${esc(test.text)} · ${esc(test.encoding || 'auto')}</td></tr>
+      <tr><td>${esc(t('Message / encoding'))}</td><td>${esc(test.text)} · ${esc(test.encoding || 'auto')}${T.partsPerMsg > 1 || T.multipart === 'payload' ? ' · ' + esc(t('{n} part(s), {how}', { n: T.partsPerMsg, how: { udh: 'UDH 8-bit', udh16: 'UDH 16-bit', sar: 'SAR', payload: 'message_payload' }[T.multipart] || '' })) : ''}${T.dataCoding != null ? ' · data_coding ' + T.dataCoding : ''}</td></tr>
       <tr><td>${esc(t('DLR / end-to-end'))}</td><td>${yn(test.dlr)} / ${yn(test.e2e)}</td></tr>
       ${rep.vendor ? `<tr><td>Vendor</td><td>port ${esc(rep.vendor.opts.port)} · DLR ${esc(rep.vendor.opts.dlrDelay)} ms · ${esc(t('failures'))} ${Math.round((rep.vendor.opts.failRate || 0) * 100)}%${rep.vendor.opts.maxTps ? ' · ' + esc(t('limit')) + ' ' + N(rep.vendor.opts.maxTps) : ''}${rep.vendor.opts.capacity ? ' · ' + esc(t('capacity')) + ' ' + N(rep.vendor.opts.capacity) : ''}${rep.vendor.opts.idReuse ? ' · ' + esc(t('message_id reused every {n}', { n: N(rep.vendor.opts.idReuse) })) : ''}</td></tr>` : ''}
     </tbody></table></div>

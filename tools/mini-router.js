@@ -62,7 +62,10 @@ function miniRouter({ port, routes, misrouteEvery = 0, wrongDlrEvery = 0, dropEv
       if (txt != null && textEvery && nMod % textEvery === 0) { sm = { message: 'X' + txt }; stats.textChanged++; }
       else if (txt != null && stripEvery && nMod % stripEvery === 1 % stripEvery) { sm = { message: txt.replace(/ ?#T\d+/, '') }; stats.stripped++; }
       else if (txt != null && dcsEvery && nMod % dcsEvery === 2 % dcsEvery) { dc = 8; stats.dcsChanged++; }
-      const fwd = { source_addr: pdu.source_addr, destination_addr: pdu.destination_addr, data_coding: dc, short_message: sm, registered_delivery: pdu.registered_delivery };
+      // Long messages: keep the UDH (node-smpp decodes it into a list of IEs), SAR TLVs and message_payload
+      if (sm && Array.isArray(sm.udh)) { const ies = Buffer.concat(sm.udh); sm = { udh: Buffer.concat([Buffer.from([ies.length]), ies]), message: sm.message }; }
+      const fwd = { source_addr: pdu.source_addr, destination_addr: pdu.destination_addr, data_coding: dc, short_message: sm, registered_delivery: pdu.registered_delivery, esm_class: pdu.esm_class };
+      for (const k of ['sar_msg_ref_num', 'sar_total_segments', 'sar_segment_seqnum', 'message_payload']) if (pdu[k] != null) fwd[k] = pdu[k];
       const onResp = (r, tried) => {
         if (r.command_status !== 0) {
           // failoverOnError: a vendor that rejects the submit → the same submit to another connected vendor

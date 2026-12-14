@@ -187,7 +187,7 @@ class RoutingRun extends EventEmitter {
       }, test: {
         sessions: d.sessions, window: d.window, tps: d.tps, duration: spec.duration, ramp: spec.ramp, dlr: spec.dlr !== false, dlrWait: spec.dlrWait,
         respTimeout: spec.respTimeout, retryThrottle: true, src: d.src || spec.src || 'TEST', srcTon: spec.srcTon ?? 5, srcNpi: spec.srcNpi ?? 0,
-        dst: d.dst, dstTon: spec.dstTon ?? 1, dstNpi: spec.dstNpi ?? 1, text: spec.text || 'Routing test', encoding: spec.encoding || 'auto',
+        dst: d.dst, dstTon: spec.dstTon ?? 1, dstNpi: spec.dstNpi ?? 1, text: spec.text || 'Routing test', encoding: spec.encoding || 'auto', multipart: spec.multipart || 'udh',
         e2e: true, clientTag: c.tag, record: spec.record !== false && !!this.recordDir, recordDir: this.recordDir || '',
         reconnect: d.reconnect !== false, reconnectMaxBackoff: d.reconnectMaxBackoff, reconnectMaxAttempts: d.reconnectMaxAttempts,
       } });
@@ -337,10 +337,11 @@ class RoutingRun extends EventEmitter {
     const issues = [tot.lost, tot.dup, tot.misroute, tot.wrongDlr, tot.clientErrors, tot.unmarked + tot.broken, tot.textChanged, tot.dcsChanged, tot.dupDlr].filter(Boolean).length;
     return {
       version: 1, kind: 'routing', name: S.name || '', createdAt: Date.now(), startedAt: this.startedAt, endedAt: Date.now(),
-      test: { duration: S.duration, ramp: S.ramp, dlr: S.dlr !== false, dlrWait: S.dlrWait, respTimeout: S.respTimeout, text: S.text, encoding: S.encoding },
+      test: { duration: S.duration, ramp: S.ramp, dlr: S.dlr !== false, dlrWait: S.dlrWait, respTimeout: S.respTimeout, text: S.text, encoding: S.encoding, multipart: S.multipart || 'udh' },
       vendors: vendors.map(v => ({ name: v.name, port: Number(v.def.port), systemId: v.def.systemId, expect: v.expect, respDelay: Number(v.def.respDelay) || 0, dlrDelay: Number(v.def.dlrDelay ?? 1000),
         failPct: Number(v.def.failPct) || 0, maxTps: Number(v.def.maxTps) || 0, dupSettings: (([exact, done, status, after]) => ({ exact, done, status, after }))(dupOf(v.def)), dupStats: v.stats && v.stats.dlrDuplicates && typeof v.stats.dlrDuplicates === 'object' ? v.stats.dlrDuplicates : null, dupExport: v.dupExport || null,
         submitErr: v.def.submitErr || null, resp: v.stats ? v.stats.respByStatus || {} : {},
+        multipart: v.stats ? v.stats.multipart || null : null,
         received: v.stats ? v.stats.e2e.n : 0, dup: v.stats ? v.stats.e2e.dup : 0, e2e: v.stats ? v.stats.e2e.total : null,
         misroute: v.stats && v.stats.routing ? v.stats.routing.misroute : 0, failover: v.stats && v.stats.routing ? v.stats.routing.failover : 0, failoverAfterReject: v.stats && v.stats.routing ? v.stats.routing.failoverAfterReject || 0 : 0, backup: list(v.def.backup).map(normNum).filter(Boolean), samples: v.stats && v.stats.routing ? v.stats.routing.samples : [],
         content: v.stats && v.stats.routing ? v.stats.routing.content : null, evidence: v.evidence || null,

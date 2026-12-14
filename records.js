@@ -8,7 +8,7 @@ const zlib = require('zlib');
 const readline = require('readline');
 const { Worker } = require('worker_threads');
 
-const SUBMIT_COLS = ['sent_utc', 'system_id', 'session', 'dest_addr', 'message_id', 'resp_utc', 'status', 'sequence'];
+const SUBMIT_COLS = ['sent_utc', 'system_id', 'session', 'dest_addr', 'message_id', 'resp_utc', 'status', 'sequence', 'client_ref', 'msg_ref', 'part_seq', 'part_total', 'data_coding'];
 const DLR_COLS = ['received_utc', 'system_id', 'session', 'receipted_message_id', 'text_id', 'message_state', 'stat', 'err', 'submit_date', 'done_date', 'source_addr', 'dest_addr', 'sequence'];
 const DUP_COLS = ['receipted_message_id', 'count', 'arrivals_utc', 'stats', 'done_dates', 'sessions', 'system_id', 'submit_sent_utc', 'submit_dest_addr', 'submit_session', 'status_changed', 'done_date_changed'];
 const MISSING_COLS = ['message_id', 'sent_utc', 'system_id', 'session', 'dest_addr'];
@@ -123,7 +123,7 @@ async function summarize(dir, run, { dlr = true, rows: expect, bucketRows = BUCK
       if (r[S('status')] !== '0x00000000' || !r[S('message_id')]) continue;
       accepted++;
       const id = r[S('message_id')];
-      await wr(bucketOf(keyOf(id, false), nb), ['S', id, r[S('sent_utc')], r[S('system_id')], r[S('session')], r[S('dest_addr')]].map(tsv).join('\t') + '\n');
+      await wr(bucketOf(keyOf(id, false), nb), ['S', id, r[S('sent_utc')], r[S('system_id')], r[S('session')], r[S('dest_addr')], r[S('client_ref')] || '', r[S('part_total')] || ''].map(tsv).join('\t') + '\n');
     }
     for await (const r of rows(dir, run, 'dlrs')) {
       dlrs++;
@@ -137,12 +137,12 @@ async function summarize(dir, run, { dlr = true, rows: expect, bucketRows = BUCK
   const U = out('unmatched'), DG = out('duplicates'), MG = out('missing');
   const put = async (o, line) => { if (!o.g.write(line)) await new Promise(r => o.g.once('drain', r)); };
   let unmatchedN = 0, uniqueDlrs = 0, dupIds = 0, extra = 0, statusChanged = 0, doneChanged = 0, missing = 0;
-  const examples = [], changed = [];
+  const examples = [], changed = [], perMsg = new Map();
 
   // One bucket: its submits, then its DLRs
   const check = async (subRows, dlrRows) => {
     const subs = new Map();
-    for await (const f of subRows) subs.set(f[0], [f[1], f[2], f[3], f[4]]);
+    for await (const f of subRows) subs.set(f[0], [f[1], f[2], f[3], f[4], f[5], f[6]]);
     const seen = new Map();
     for await (const f of dlrRows) {
       const raw = f[0];
@@ -164,6 +164,12 @@ async function summarize(dir, run, { dlr = true, rows: expect, bucketRows = BUCK
       const x = { id, n: e.n, at: e.at, stat: e.stat, done: e.done, sess: e.sess, sent: s[0] || null, dst: s[3] || null, statusChanged: sc, doneChanged: dc };
       if (examples.length < 20) examples.push(x); else if ((sc || dc) && changed.length < 10) changed.push(x);
     }
+    // Long messages: accepted parts and parts with a DLR, per message (its parts may sit in other buckets)
+    for (const [id, s] of subs) {
+      if (!(Number(s[5]) > 1) || !s[4]) continue;
+      let m = perMsg.get(s[4]); if (!m) perMsg.set(s[4], m = [Number(s[5]), 0, 0]);
+      m[1]++; if (seen.has(id)) m[2]++;
+    }
     if (dlr) for (const [id, s] of subs) if (!seen.has(id)) { missing++; await put(MG, [id, s[0], s[1], s[2], s[3]].map(csv).join(',') + '\n'); }
   };
 
@@ -174,7 +180,7 @@ async function summarize(dir, run, { dlr = true, rows: expect, bucketRows = BUCK
         submits++;
         if (r[S('status')] !== '0x00000000' || !r[S('message_id')]) continue;
         accepted++;
-        yield [r[S('message_id')], r[S('sent_utc')], r[S('system_id')], r[S('session')], r[S('dest_addr')]];
+        yield [r[S('message_id')], r[S('sent_utc')], r[S('system_id')], r[S('session')], r[S('dest_addr')], r[S('client_ref')] || '', r[S('part_total')] || ''];
       }
     })();
     const dlrRows = (async function* () {
@@ -198,7 +204,17 @@ async function summarize(dir, run, { dlr = true, rows: expect, bucketRows = BUCK
   // Messages whose status or done date changed are the ones to look at first: keep some among the examples
   if (changed.length) examples.splice(Math.max(0, examples.length - changed.length), changed.length, ...changed);
   await Promise.all([U.done(), DG.done(), MG.done()]);
-  return { run, submits, accepted, dlrs, uniqueDlrs, duplicateIds: dupIds, extraDlrs: extra, statusChanged, doneChanged, missing, unmatched: unmatchedN, examples, buckets: nb };
+  // DLRs per long message: how many of its parts got one; complete, some missing, or none
+  let multipart = null;
+  if (perMsg.size) {
+    multipart = { messages: perMsg.size, parts: 0, partsAccepted: 0, partsWithDlr: 0, allPartsDlr: 0, someMissing: 0, noDlr: 0, dlrsPerMessage: {} };
+    for (const [, [total, acc, withDlr]] of perMsg) {
+      multipart.parts += total; multipart.partsAccepted += acc; multipart.partsWithDlr += withDlr;
+      multipart.dlrsPerMessage[withDlr] = (multipart.dlrsPerMessage[withDlr] || 0) + 1;
+      if (withDlr >= total) multipart.allPartsDlr++; else if (withDlr) multipart.someMissing++; else multipart.noDlr++;
+    }
+  }
+  return { run, submits, accepted, dlrs, multipart, uniqueDlrs, duplicateIds: dupIds, extraDlrs: extra, statusChanged, doneChanged, missing, unmatched: unmatchedN, examples, buckets: nb };
 }
 // Bucket files are tab-separated; tabs and newlines inside values are escaped
 const tsv = v => String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n');
