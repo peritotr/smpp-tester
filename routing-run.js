@@ -127,7 +127,12 @@ class RoutingRun extends EventEmitter {
         v.proc = this.spawn('mock-worker.js', m => {
           if (m.type === 'started') { clearTimeout(timer); resolve(); }
           else if (m.type === 'error') { clearTimeout(timer); reject(err('{name}: {msg}', { name: v.name, msg: (m.msg && m.msg.text) || m.text })); }
-          else if (m.type === 'stats') v.stats = m.stats;
+          else if (m.type === 'stats') {
+            v.stats = m.stats;
+            // Markers this vendor rejected: tell the others, so the message arriving there next counts as failover
+            const rj = m.stats.routing && m.stats.routing.rejected;
+            if (rj && rj.length) for (const o of this.vendors || []) if (o !== v && o.proc) o.proc.post({ type: 'rejectedElsewhere', keys: rj });
+          }
           else if (m.type === 'evidenceClosed') v.onEvidence && v.onEvidence(m);
           else if (m.type === 'log' && m.msg && /^(Bound|Bind rejected)/.test(m.msg.key || '')) { this.emit('vlog', { vendor: v.name, msg: m.msg }); if (this.running) this.events.push({ t: this.t0 ? Math.round((Date.now() - this.t0) / 100) / 10 : 0, type: 'log', key: '{name}: {msg}', p: { name: v.name, msg: m.msg.text } }); }
         });
@@ -337,7 +342,7 @@ class RoutingRun extends EventEmitter {
         failPct: Number(v.def.failPct) || 0, maxTps: Number(v.def.maxTps) || 0, dupSettings: (([exact, done, status, after]) => ({ exact, done, status, after }))(dupOf(v.def)), dupStats: v.stats && v.stats.dlrDuplicates && typeof v.stats.dlrDuplicates === 'object' ? v.stats.dlrDuplicates : null, dupExport: v.dupExport || null,
         submitErr: v.def.submitErr || null, resp: v.stats ? v.stats.respByStatus || {} : {},
         received: v.stats ? v.stats.e2e.n : 0, dup: v.stats ? v.stats.e2e.dup : 0, e2e: v.stats ? v.stats.e2e.total : null,
-        misroute: v.stats && v.stats.routing ? v.stats.routing.misroute : 0, failover: v.stats && v.stats.routing ? v.stats.routing.failover : 0, backup: list(v.def.backup).map(normNum).filter(Boolean), samples: v.stats && v.stats.routing ? v.stats.routing.samples : [],
+        misroute: v.stats && v.stats.routing ? v.stats.routing.misroute : 0, failover: v.stats && v.stats.routing ? v.stats.routing.failover : 0, failoverAfterReject: v.stats && v.stats.routing ? v.stats.routing.failoverAfterReject || 0 : 0, backup: list(v.def.backup).map(normNum).filter(Boolean), samples: v.stats && v.stats.routing ? v.stats.routing.samples : [],
         content: v.stats && v.stats.routing ? v.stats.routing.content : null, evidence: v.evidence || null,
         backup: list(v.def.backup).map(normNum).filter(Boolean), failover: v.stats && v.stats.routing ? v.stats.routing.failover || 0 : 0 })),
       expected: this.spec.clients ? this._expected(this.spec) : null,
