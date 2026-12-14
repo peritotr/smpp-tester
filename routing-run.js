@@ -62,7 +62,16 @@ class RoutingRun extends EventEmitter {
     if (this.running) throw err('A routing test is already running');
     this._killVendors(); this._vtick(false);
   }
-  vendorList() { return (this.vendors || []).map(v => ({ name: v.name, port: Number(v.def.port), systemId: v.def.systemId, conns: v.stats ? v.stats.conns : 0, down: !!v.down })); }
+  vendorList() { return (this.vendors || []).map(v => ({ name: v.name, port: Number(v.def.port), systemId: v.def.systemId, conns: v.stats ? v.stats.conns : 0, down: !!v.down, submitErr: v.stats ? v.stats.submitErr || null : null, resp: v.stats ? v.stats.respByStatus || {} : {} })); }
+
+  // submit_sm_resp errors for one vendor, changed while it runs ({ status, pct, firstN }; null = off)
+  vendorSubmitErr(i, e) {
+    const v = (this.vendors || [])[i]; if (!v || !v.proc) return false;
+    v.def.submitErr = e || null; v.proc.post({ type: 'submitErr', submitErr: e || null });
+    const what = !e || !(Number(e.pct) || Number(e.firstN)) ? 'off' : `${e.status} for ${Number(e.firstN) ? `the next ${e.firstN} submits` : `${e.pct}% of submits`}`;
+    this._log('{name}: submit_sm errors {what}', { name: v.name, what });
+    return true;
+  }
 
   // Failover test: take one vendor down (binds dropped, port closed) while the others keep running, and bring it back
   vendorDown(i) {
@@ -103,7 +112,7 @@ class RoutingRun extends EventEmitter {
       // A vendor left down by a failover test comes back for the new test
       this.vendors.forEach(v => { if (v.down) { v.down = false; v.proc.post({ type: 'resume' }); } });
       // Reuse: new prefixes, counters back to zero
-      this.vendors.forEach((v, k) => { v.def = V[k]; v.expect = routing(V[k]).expect; v.stats = null; v.proc.post({ type: 'routing', routing: routing(V[k]) }); v.proc.post({ type: 'reset' }); });
+      this.vendors.forEach((v, k) => { v.def = V[k]; v.expect = routing(V[k]).expect; v.stats = null; v.proc.post({ type: 'routing', routing: routing(V[k]) }); v.proc.post({ type: 'reset' }); v.proc.post({ type: 'submitErr', submitErr: V[k].submitErr || null }); });
       if (keep) this.vendorsKeep = true;
       return false;
     }
@@ -127,7 +136,7 @@ class RoutingRun extends EventEmitter {
         v.proc.post({ type: 'start', opts: {
           port: Number(d.port), bindHost: d.bindHost || '0.0.0.0', systemId: String(d.systemId).trim(), password: d.password || '',
           respDelay: Number(d.respDelay) || 0, dlrDelay: Number(d.dlrDelay ?? 1000), failRate: Math.max(0, Math.min(1, (Number(d.failPct) || 0) / 100)),
-          maxTps: Number(d.maxTps) || 0, ...(([e, dn, s, ms]) => ({ dupExactPct: e, dupDonePct: dn, dupStatusPct: s, dupDlrDelay: ms }))(dupOf(d)), metricsPort: 0, metricsLog: false, routing: routing(d),
+          maxTps: Number(d.maxTps) || 0, submitErr: d.submitErr || null, ...(([e, dn, s, ms]) => ({ dupExactPct: e, dupDonePct: dn, dupStatusPct: s, dupDlrDelay: ms }))(dupOf(d)), metricsPort: 0, metricsLog: false, routing: routing(d),
           // Pending DLRs are kept on disk per port, so a vendor stopped and started again (or the app restarted) still sends them
           stateDir: this.stateDir || '',
         } });
@@ -199,7 +208,7 @@ class RoutingRun extends EventEmitter {
       t,
       clients: this.clients.map(c => ({ name: c.name, phase: c.phase, sentTps: c.row ? c.row.sentTps : 0, okTps: c.row ? c.row.okTps : 0, p95: c.row ? c.row.p95 : null,
         thrTps: c.row ? c.row.thrTps : 0, errTps: c.row ? c.row.errTps : 0, inflight: c.row ? c.row.inflight : 0, sent: c.totals ? c.totals.sent : 0, ok: c.totals ? c.totals.ok : 0, dlr: c.totals ? c.totals.dlr : 0 })),
-      vendors: this.vendors.map((v, k) => ({ name: v.name, down: !!v.down, failover: v.stats && v.stats.routing ? v.stats.routing.failover || 0 : 0, rx: vrow.rx[k], conns: v.stats ? v.stats.conns : 0, n: v.stats ? v.stats.e2e.n : 0, misroute: vrow.mis[k], e2eP95: v.stats && v.stats.e2e.sec ? v.stats.e2e.sec.p95 : null })),
+      vendors: this.vendors.map((v, k) => ({ name: v.name, down: !!v.down, resp: v.stats ? v.stats.respByStatus || {} : {}, submitErr: v.stats ? v.stats.submitErr || null : null, failover: v.stats && v.stats.routing ? v.stats.routing.failover || 0 : 0, rx: vrow.rx[k], conns: v.stats ? v.stats.conns : 0, n: v.stats ? v.stats.e2e.n : 0, misroute: vrow.mis[k], e2eP95: v.stats && v.stats.e2e.sec ? v.stats.e2e.sec.p95 : null })),
     });
   }
 
@@ -326,6 +335,7 @@ class RoutingRun extends EventEmitter {
       test: { duration: S.duration, ramp: S.ramp, dlr: S.dlr !== false, dlrWait: S.dlrWait, respTimeout: S.respTimeout, text: S.text, encoding: S.encoding },
       vendors: vendors.map(v => ({ name: v.name, port: Number(v.def.port), systemId: v.def.systemId, expect: v.expect, respDelay: Number(v.def.respDelay) || 0, dlrDelay: Number(v.def.dlrDelay ?? 1000),
         failPct: Number(v.def.failPct) || 0, maxTps: Number(v.def.maxTps) || 0, dupSettings: (([exact, done, status, after]) => ({ exact, done, status, after }))(dupOf(v.def)), dupStats: v.stats && v.stats.dlrDuplicates && typeof v.stats.dlrDuplicates === 'object' ? v.stats.dlrDuplicates : null, dupExport: v.dupExport || null,
+        submitErr: v.def.submitErr || null, resp: v.stats ? v.stats.respByStatus || {} : {},
         received: v.stats ? v.stats.e2e.n : 0, dup: v.stats ? v.stats.e2e.dup : 0, e2e: v.stats ? v.stats.e2e.total : null,
         misroute: v.stats && v.stats.routing ? v.stats.routing.misroute : 0, failover: v.stats && v.stats.routing ? v.stats.routing.failover : 0, backup: list(v.def.backup).map(normNum).filter(Boolean), samples: v.stats && v.stats.routing ? v.stats.routing.samples : [],
         content: v.stats && v.stats.routing ? v.stats.routing.content : null, evidence: v.evidence || null,

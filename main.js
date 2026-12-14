@@ -106,6 +106,8 @@ ipcMain.handle('evidence:save', async (e, file) => {
 ipcMain.handle('routing:vendorsStart', async (_, spec) => { try { return { ok: true, list: await routing.startVendors(spec || {}) }; } catch (e) { return { ok: false, error: e.message, key: e.key, p: e.p }; } });
 ipcMain.handle('routing:vendorDown', (_, i) => ({ ok: routing.vendorDown(Number(i)) }));
 ipcMain.handle('routing:vendorUp', (_, i) => ({ ok: routing.vendorUp(Number(i)) }));
+ipcMain.handle('routing:vendorSubmitErr', (_, a) => ({ ok: routing.vendorSubmitErr(Number(a && a.i), a && a.e) }));
+ipcMain.handle('mock:submitErr', (_, e) => { if (!mockProc) return { ok: false }; mockProc.postMessage({ type: 'submitErr', submitErr: e || null }); if (mockOpts) mockOpts.submitErr = e || null; return { ok: true }; });
 ipcMain.handle('routing:vendorsStop', () => { try { routing.stopVendors(); return { ok: true }; } catch (e) { return { ok: false, error: e.message, key: e.key, p: e.p }; } });
 
 function createWindow() {

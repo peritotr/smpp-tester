@@ -236,3 +236,20 @@ test('a client or vendor process that dies mid-test (e.g. out of memory) does no
   assert.ok(rep.events.some(e => /The client process ended/.test(e.text || '')), 'client crash in the events');
   assert.ok(rep.events.some(e => /B: the vendor process ended/.test(e.text || '')), 'vendor crash in the events');
 });
+
+test('vendor submit_sm errors: set per vendor, changed during the test, counted per status in the report', async () => {
+  const rp = freePort(), va = freePort(), vb = freePort();
+  const router = miniRouter({ port: rp, routes: [{ prefix: '9053', to: `127.0.0.1:${va}:vendA:pw` }, { prefix: '9054', to: `127.0.0.1:${vb}:vendB:pw` }] });
+  const r = new RoutingRun(spawn);
+  const done = new Promise(res => r.on('done', res));
+  await r.start({ duration: 4, ramp: 0, dlr: false, dlrWait: 1, respTimeout: 3, text: 'Errors',
+    vendors: [{ name: 'A', port: va, systemId: 'vendA', password: 'pw', prefixes: '9053', submitErr: { status: '0x00000008', pct: 100 } }, { name: 'B', port: vb, systemId: 'vendB', password: 'pw', prefixes: '9054' }],
+    clients: [{ name: 'C1', host: '127.0.0.1', port: rp, systemId: 'c1', sessions: 2, window: 50, tps: 200, dst: '9053XXXXXXXX, 9054XXXXXXXX' }] });
+  await new Promise(res => setTimeout(res, 2000)); assert.equal(r.vendorSubmitErr(0, null), true);
+  const rep = await done; router.close();
+  const A = rep.vendors.find(v => v.name === 'A').resp, B = rep.vendors.find(v => v.name === 'B').resp;
+  assert.ok(A['0x00000008'] > 100 && A['0x00000000'] > 100, JSON.stringify(A));
+  assert.deepEqual(Object.keys(B), ['0x00000000']);
+  assert.equal(rep.vendors.find(v => v.name === 'A').received, A['0x00000000'], 'rejected submits are not received messages');
+  assert.ok(rep.events.some(e => /submit_sm errors/.test(e.key) && e.p.what === 'off'));
+});

@@ -224,6 +224,7 @@ $('mockToggle').onclick = async () => {
       dlrMaxTps: Number(val('mockDlrTps')) || 0, dlrMaxTpsPerBind: Number(val('mockDlrTpsBind')) || 0, dlrWindow: Number(val('mockDlrWindow')) || 1000,
       dlrMaxAttempts: Number(val('mockMaxAttempts')) || 0, dlrRetryMinMs: Number(val('mockRetryMin')) || 1000, dlrRetryMaxMs: Number(val('mockRetryMax')) || 30000,
       dlrPermanentErrors: val('mockPermErrors'), ...(val('mockMetricsPort') !== '' ? { metricsPort: Number(val('mockMetricsPort')) } : {}),
+      submitErr: mockSubmitErr(),
     });
     if (!r.ok) return alert(tm(r.error));
     mockOn = true;
@@ -231,6 +232,17 @@ $('mockToggle').onclick = async () => {
   }
   setMockUi(mockOn);
 };
+// submit_sm errors: sent with Start, and changed live with Apply
+let mockSE = null; try { mockSE = JSON.parse(localStorage.getItem('mockSubmitErr') || 'null'); } catch {}
+$('mockSubmitErr').innerHTML = SubmitErr.html(mockSE);
+function mockSubmitErr() { const e = SubmitErr.read($('mockSubmitErr')); return e && e.error ? null : e; }
+$('mockSubmitErr').addEventListener('click', async ev => {
+  if (!ev.target.closest('[data-se="apply"]')) return;
+  const e = SubmitErr.read($('mockSubmitErr')); if (e && e.error) return alert(e.error);
+  mockSE = e; try { localStorage.setItem('mockSubmitErr', JSON.stringify(e)); } catch {}
+  if (mockOn) await api.mockSubmitErr(e);
+  $('mockSubmitErrNow').textContent = mockOn ? '' : t('used when the vendor starts');
+});
 function setMockUi(on) {
   mockOn = on; window.mockState.on = on;
   if (!on) $('mockStats').textContent = '';
@@ -272,6 +284,7 @@ function renderMockStats() {
   const m = lastMockStats; if (!mockOn || !m) return;
   $('mockStats').textContent = t('Bound {conns} · received {rx}/s · throttled {thr}/s · DLR {dlr}/s · pending DLR {pend}', { conns: m.conns, rx: m.rx, thr: m.throttled, dlr: m.dlrSent, pend: m.dlrPending })
     + (m.respQueue ? ' · ' + t('queue {n}', { n: m.respQueue }) : '')
+    + '\nsubmit_sm_resp: ' + SubmitErr.counts(m.respByStatus) + (m.submitErr ? ' · ' + t('errors') + ': ' + SubmitErr.label(m.submitErr) : '')
     + (m.dlrRedelivered || m.dlrExpired || m.dlrDropped || m.dlrRetried ? '\n' + t('DLR redelivered {r} · retried {t} · expired {e} · dropped {d}', { r: m.dlrRedelivered || 0, t: m.dlrRetried || 0, e: m.dlrExpired || 0, d: m.dlrDropped || 0 }) : '')
     + (m.dlrDuplicates && ['exact', 'done', 'status'].some(k => m.dlrDuplicates.sent[k]) ? '\n' + t('Duplicate DLRs sent / confirmed: exact {e} · new done date {d} · UNDELIV {s}', ['exact', 'done', 'status'].reduce((o, k, i) => (o['eds'[i]] = `${m.dlrDuplicates.sent[k]} / ${m.dlrDuplicates.confirmed[k]}`, o), {})) : '')
     + (m.dlrRejected || m.dlrPermanentFailed ? ' · ' + t('rejected {j} · permanent failures {p}', { j: m.dlrRejected || 0, p: m.dlrPermanentFailed || 0 }) : '')

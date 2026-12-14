@@ -63,6 +63,22 @@ function header(cmd, status, seq, bodyLen) {
   b.writeUInt32BE(status >>> 0, 8); b.writeUInt32BE(seq >>> 0, 12);
   return b;
 }
+// submit_sm_resp errors on purpose (routing failover tests): { status, pct, firstN }. status is a number, a hex string
+// or a name (SYSERR, MSGQFUL, THROTTLED, SUBMITFAIL); pct is the share of submits that get it; firstN > 0 means the
+// first N submits after the setting get it and the rest are accepted. Rejected submits get no message_id and no DLR.
+const ERR_NAMES = { OK: 0, ROK: 0, SYSERR: 0x08, MSGQFUL: 0x14, THROTTLED: 0x58, SUBMITFAIL: 0x45 };
+function submitErrOpts(e) {
+  if (!e || typeof e !== 'object') return null;
+  let st = e.status;
+  if (typeof st === 'string') { const k = st.trim().toUpperCase().replace(/^ESME_/, ''); st = k in ERR_NAMES ? ERR_NAMES[k] : /^(0X)?[0-9A-F]{1,8}$/.test(k) ? parseInt(k.replace(/^0X/, ''), 16) : NaN; }
+  st = Number(st);
+  if (!Number.isInteger(st) || st < 0 || st > 0xffffffff) return null;
+  const pct = Math.max(0, Math.min(100, Number(e.pct) || 0)), firstN = Math.max(0, Math.floor(Number(e.firstN) || 0));
+  if (!st || (!pct && !firstN)) return null;
+  return { status: st, pct, firstN };
+}
+const hex8 = n => '0x' + (n >>> 0).toString(16).padStart(8, '0');
+
 function respWithCstr(cmd, status, seq, s) {
   const sb = Buffer.from(s + '\0', 'latin1');
   const b = header(cmd | RESP, status, seq, sb.length); sb.copy(b, 16); return b;
@@ -115,8 +131,14 @@ class MockSmsc extends EventEmitter {
     this.server.on('error', e => this.emit('log', { text: 'Server error: ' + e.message }));
     this.server.listen(this.o.port, this.o.host, () => this.emit('log', msg('Vendor up again on port {port}', { port: this.o.port })));
   }
+  // Change the submit_sm_resp errors while the vendor runs (null = accept everything again)
+  setSubmitErr(e) {
+    this.o.submitErr = submitErrOpts(e); this.seLeft = this.o.submitErr ? this.o.submitErr.firstN : 0;
+    const s = this.o.submitErr;
+    this.emit('log', s ? msg('submit_sm errors: {status} for {what}', { status: hex8(s.status), what: s.firstN ? `the next ${s.firstN} submits` : `${s.pct}% of submits` }) : msg('submit_sm errors off: every submit is accepted', {}));
+  }
   setRouting(r) { this._evClose(); this.o.routing = routingOpts(r); this._rtReset(); this._evOpen(); }
-  _rtReset() { this.rt = new Map(); this.rtMis = 0; this.rtFo = 0; this.rtSamples = []; this.rc = { marked: 0, unmarked: 0, broken: 0, textChanged: 0, dcsChanged: 0 }; this.rcSamples = []; }
+  _rtReset() { this.respBy = {}; this.rt = new Map(); this.rtMis = 0; this.rtFo = 0; this.rtSamples = []; this.rc = { marked: 0, unmarked: 0, broken: 0, textChanged: 0, dcsChanged: 0 }; this.rcSamples = []; }
 
   // Routing test evidence: one CSV row per message this vendor received, gzipped in the background. The file is a
   // series of gzip members (valid gzip; Node's gunzip reads it whole).
@@ -167,6 +189,7 @@ class MockSmsc extends EventEmitter {
       dupShares: dupShares(opts),
       dupDlrDelayMs: Math.max(0, num(opts.dupDlrDelay, 5000)),
       maxTps: Math.max(0, Number(opts.maxTps || 0)),          // 0 = unlimited
+      submitErr: submitErrOpts(opts.submitErr),
       respDelay: Math.max(0, Number(opts.respDelay || 0)),
       capacity: Math.max(0, Number(opts.capacity || 0)),       // 0 = unlimited; above it responses wait in a queue
       maxBinds: Math.max(0, Number(opts.maxBinds || 0)),       // 0 = unlimited; extra binds get no answer
@@ -202,6 +225,7 @@ class MockSmsc extends EventEmitter {
     this.o.dlrDelaySample = delaySampler(this.o.dlrDelayMode, this.o.dlrDelay, this.o.dlrDelaySpread);
     this.idPrefix = idPrefix(); this.idc = 0; // fresh, never-seen ids after every (re)start
     this.stopping = false;
+    this.seLeft = this.o.submitErr ? this.o.submitErr.firstN : 0;
     this.resetMetrics();
     this._dlrInit();
     this.server = net.createServer(sock => this._onConn(sock));
@@ -234,7 +258,7 @@ class MockSmsc extends EventEmitter {
       dlrPending: D.pending, dlrPendingBySid: bySid, dlrRetryWaiting: retryWaiting,
       dlrRedelivered: M.redelivered, dlrDuplicates: { sent: { ...M.dupSent }, confirmed: { ...M.dupConf } }, dlrExpired: M.expired, dlrDropped: M.dropped, dlrRetried: M.retried,
       dlrRejected: Object.values(M.rejectedByCode).reduce((a, b) => a + b, 0), dlrPermanentFailed: M.permanentFailed,
-      submitRespP99: r.p99 ?? null,
+      submitRespP99: r.p99 ?? null, respByStatus: { ...this.respBy }, submitErr: this.o.submitErr,
       respQueue: (this.respQ || []).length - (this.respHead || 0),
       e2e: { n: e.n, dup: e.dup, sec: e.sec.summary(), total: e.hist.summary() },
       routing: this.o.routing ? { misroute: this.rtMis, failover: this.rtFo, samples: this.rtSamples, content: { ...this.rc, samples: this.rcSamples }, evidenceRows: this.ev ? this.ev.rows : null, cells: [...this.rt.values()].map(x => ({ client: x.client, prefix: x.prefix, n: x.n, dup: x.dup, mis: x.mis, fo: x.fo, lat: x.lat.summary() })) } : undefined });
@@ -311,15 +335,25 @@ class MockSmsc extends EventEmitter {
     }
   }
 
+  _countResp(st) { const k = hex8(st); this.respBy[k] = (this.respBy[k] || 0) + 1; this.M.respBy[k] = (this.M.respBy[k] || 0) + 1; }
+
   _submit(c, seq, body) {
     const t0 = c.rxT;
     if (!c.bound) return this._write(c, respWithCstr(CMD.submit_sm, 0x04, seq, ''));
     this.stats.rx++; this.M.submitted++; this.win.submitted++;
     const now = Date.now();
+    const se = this.o.submitErr;
+    if (se && (se.firstN ? this.seLeft > 0 && this.seLeft-- > 0 : Math.random() * 100 < se.pct)) {
+      this._countResp(se.status);
+      const r = respWithCstr(CMD.submit_sm, se.status, seq, '');
+      if (this.o.respDelay) setTimeout(() => this._write(c, r, t0), this.o.respDelay); else this._write(c, r, t0);
+      return;
+    }
     if (this.o.maxTps) {
       if (now - this.secStart >= 1000) { this.secStart = now; this.secCount = 0; }
-      if (++this.secCount > this.o.maxTps) { this.stats.throttled++; this.M.throttled++; return this._write(c, respWithCstr(CMD.submit_sm, ST.RTHROTTLED, seq, ''), t0); }
+      if (++this.secCount > this.o.maxTps) { this.stats.throttled++; this.M.throttled++; this._countResp(ST.RTHROTTLED); return this._write(c, respWithCstr(CMD.submit_sm, ST.RTHROTTLED, seq, ''), t0); }
     }
+    this._countResp(0);
     const id = this.nextId();
     const resp = respWithCstr(CMD.submit_sm, ST.OK, seq, id);
     if (this.o.capacity) {
@@ -668,7 +702,7 @@ class MockSmsc extends EventEmitter {
   // Counters since the last reset (resettable over HTTP), plus a window for rates and the periodic log line
   resetMetrics() {
     const prev = this.M;
-    this.M = { since: Date.now(), submitted: 0, throttled: 0, dlrSent: 0, confirmed: 0, redelivered: 0, retried: 0, timeouts: 0, dupSent: { exact: 0, done: 0, status: 0 }, dupConf: { exact: 0, done: 0, status: 0 },
+    this.M = { since: Date.now(), submitted: 0, throttled: 0, respBy: {}, dlrSent: 0, confirmed: 0, redelivered: 0, retried: 0, timeouts: 0, dupSent: { exact: 0, done: 0, status: 0 }, dupConf: { exact: 0, done: 0, status: 0 },
       rejectedByCode: {}, permanentFailed: 0, dropped: 0, dropReasons: {}, expired: 0, resp: new Hist() };
     this.win = this._newWin(); this.sec = { resp: new Hist() };
     this.cpu = { at: performance.now(), usage: process.cpuUsage() };
@@ -695,7 +729,7 @@ class MockSmsc extends EventEmitter {
       since: new Date(M.since).toISOString(), seconds: Math.round((Date.now() - M.since) / 1000),
       binds: [...this.conns].filter(c => c.bound).length,
       submitResp: pct(M.resp),                                    // ms, request read → response written, since reset
-      submitted: M.submitted, throttled: M.throttled,
+      submitted: M.submitted, throttled: M.throttled, submitRespByStatus: { ...M.respBy }, submitErr: this.o.submitErr,
       rates: { windowSeconds: +secs.toFixed(1), submitTps: Math.round(w.submitted / secs), dlrSentTps: Math.round(w.dlrSent / secs), dlrConfirmedTps: Math.round(w.confirmed / secs), dlrRejectedTps: Math.round(w.rejected / secs), submitResp: pct(w.resp) },
       dlr: { ...this._depth(), sent: M.dlrSent, confirmed: M.confirmed, redelivered: M.redelivered, duplicates: { sent: { ...M.dupSent }, confirmed: { ...M.dupConf } }, retried: M.retried, timeouts: M.timeouts,
         rejectedByCode: { ...M.rejectedByCode }, permanentFailed: M.permanentFailed, dropped: M.dropped, dropReasons: { ...M.dropReasons }, expired: M.expired },
@@ -709,7 +743,8 @@ class MockSmsc extends EventEmitter {
     const m = this.metrics(), r = m.rates, d = m.dlr, p = r.submitResp;
     if (this.o.metricsLog) {
       const rej = Object.entries(d.rejectedByCode).map(([k, n]) => `${k}:${n}`).join(',') || '0';
-      process.stdout.write(`[metrics] submit ${r.submitTps}/s resp p50 ${p.p50 ?? '-'} p95 ${p.p95 ?? '-'} p99 ${p.p99 ?? '-'} ms | dlr sent ${r.dlrSentTps}/s ok ${r.dlrConfirmedTps}/s rejected ${r.dlrRejectedTps}/s | pending ${d.pending} (due later ${d.notYetDue}, ready ${d.ready}, retry ${d.retryWaiting}, in flight ${d.inflight}) | rejected by code ${rej} | dropped ${d.dropped} permanent ${d.permanentFailed} expired ${d.expired} | cpu ${m.process.cpuPct}% heap ${m.process.heapMB} MB loop p99 ${m.process.eventLoopDelayP99Ms} ms\n`);
+      const sr = Object.entries(m.submitRespByStatus).map(([k, n]) => `${k}:${n}`).join(',') || '-';
+      process.stdout.write(`[metrics] submit ${r.submitTps}/s resp ${sr} p50 ${p.p50 ?? '-'} p95 ${p.p95 ?? '-'} p99 ${p.p99 ?? '-'} ms | dlr sent ${r.dlrSentTps}/s ok ${r.dlrConfirmedTps}/s rejected ${r.dlrRejectedTps}/s | pending ${d.pending} (due later ${d.notYetDue}, ready ${d.ready}, retry ${d.retryWaiting}, in flight ${d.inflight}) | rejected by code ${rej} | dropped ${d.dropped} permanent ${d.permanentFailed} expired ${d.expired} | cpu ${m.process.cpuPct}% heap ${m.process.heapMB} MB loop p99 ${m.process.eventLoopDelayP99Ms} ms\n`);
     }
     this.win = this._newWin(); this.cpu = { at: performance.now(), usage: process.cpuUsage() };
   }

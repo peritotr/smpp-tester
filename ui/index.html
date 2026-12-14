@@ -69,6 +69,7 @@
       <label title="DLRs that cannot be delivered (no receiver bind, connection dropped, error or no deliver_sm_resp) are kept per system_id, survive a vendor restart and are sent again when that system_id binds. Off = they are dropped." data-i18n-attr="title" class="check"><input id="mockRedeliver" type="checkbox" checked> <span data-i18n>DLR redelivery</span></label>
       <label title="Rate at which pending DLRs are sent after the client binds again" data-i18n-attr="title"><span data-i18n>Redelivery rate (DLR/s)</span> <input id="mockRedeliverTps" type="number" value="500" min="1"></label>
       <label title="Pending DLRs older than this are dropped and counted as expired" data-i18n-attr="title"><span data-i18n>Keep pending DLRs (hours)</span> <input id="mockRetention" type="number" value="72" min="0.01" step="any"></label>
+      <div class="se-row" title="submit_sm_resp with an error status on purpose, e.g. to test failover to another vendor. Rejected submits get no message_id and no DLR. Apply changes it while the vendor runs." data-i18n-attr="title"><span data-i18n>submit_sm errors</span> <span id="mockSubmitErr"></span> <span id="mockSubmitErrNow" class="muted small"></span></div>
       <label>&nbsp;<button id="mockToggle" data-i18n>Start</button></label>
     </div>
     <details class="vadv">
@@ -263,6 +264,8 @@
       <p class="muted small" data-i18n>Several clients (customer accounts) send to your platform at the same time; your platform routes each prefix to one of the vendors below. Every message is tracked: which vendor it reached, whether that was the right one, and whether its DLR went back to the client that sent it.</p>
       <div class="rt-h"><b data-i18n>Vendors</b> <span id="rtVHint" class="muted small"></span><span class="spacer"></span><span id="rtVState" class="small"></span><button id="rtVendors" class="small" title="Start the vendors now so your platform can bind to them before the test; they stay up between tests" data-i18n-attr="title" data-i18n>Start vendors</button><button id="rtAddV" class="ghost small" data-i18n>+ Vendor</button></div>
       <div class="rt-scroll"><table class="rt-t"><thead><tr><th data-i18n>Name</th><th data-i18n>Port</th><th>system_id</th><th data-i18n>Password</th><th title="Prefixes your platform should route to this vendor, e.g. 9053, 90532" data-i18n-attr="title"><span data-i18n>Should get (prefixes)</span></th><th title="Prefixes this vendor is the backup for: they may come here while their own vendor is down (failover)" data-i18n-attr="title"><span data-i18n>Backup for</span></th><th data-i18n>Response (ms)</th><th data-i18n>DLR after (ms)</th><th data-i18n>Failed DLR %</th><th data-i18n>TPS limit</th><th title="Share of messages that get the same DLR again (same id, stat, err and dates) after the first one is confirmed" data-i18n-attr="title"><span data-i18n>Dup. exact %</span></th><th title="Share of messages that get a second DLR with the same id and stat but a done date one minute later" data-i18n-attr="title"><span data-i18n>Dup. new done date %</span></th><th title="Share of messages that get a second DLR with the same id but stat UNDELIV (err 001), done date one minute later; only after a DELIVRD" data-i18n-attr="title"><span data-i18n>Dup. UNDELIV %</span></th><th title="How long after the first DLR is confirmed the duplicate is sent" data-i18n-attr="title"><span data-i18n>Duplicate after (ms)</span></th><th></th></tr></thead><tbody id="rtV"></tbody></table></div>
+      <div class="rt-h"><b data-i18n>submit_sm errors</b> <span class="muted small" data-i18n>Per vendor: answer submit_sm with an error status (no message_id, no DLR), e.g. to test failover. Apply changes it while the vendors run.</span></div>
+      <div class="rt-scroll"><table class="rt-t"><tbody id="rtErr"></tbody></table></div>
       <div class="rt-h"><b data-i18n>Clients</b> <span class="muted small" data-i18n>Each client is a different customer account on your platform.</span><span class="spacer"></span><button id="rtAddC" class="ghost small" data-i18n>+ Client</button></div>
       <div class="rt-scroll"><table class="rt-t"><thead><tr><th data-i18n>Name</th><th data-i18n>Profile</th><th>Host</th><th data-i18n>Port</th><th>system_id</th><th data-i18n>Password</th><th title="Recipients with weights: 9053XXXXXXXX:70, 9054XXXXXXXX:30 (X = random digit)" data-i18n-attr="title"><span data-i18n>Prefix mix</span></th><th data-i18n>Sessions</th><th>Window</th><th>TPS</th><th></th></tr></thead><tbody id="rtC"></tbody></table></div>
       <div class="lrow rt-common">
@@ -285,7 +288,7 @@
     <div class="lbody">
       <div class="rt-live">
         <table><thead><tr><th data-i18n>Client</th><th data-i18n>Status</th><th class="r" data-i18n>Sending</th><th class="r" data-i18n>Accepted</th><th class="r">p95 ms</th><th class="r">Throttle</th><th class="r" data-i18n>Errors</th><th class="r" data-i18n>Sent</th><th class="r">DLR</th></tr></thead><tbody id="rtLiveC"><tr><td colspan="9" class="muted">—</td></tr></tbody></table>
-        <table><thead><tr><th>Vendor</th><th class="r" data-i18n>Binds</th><th class="r" data-i18n>Received / s</th><th class="r" data-i18n>Received</th><th class="r" data-i18n>End-to-end p95</th><th class="r" data-i18n>Misrouted</th><th class="r">Failover</th><th class="r" title="Stop one vendor during the test (binds dropped, port closed) to check failover; the others keep running" data-i18n-attr="title"><span data-i18n>Stop / start</span></th></tr></thead><tbody id="rtLiveV"><tr><td colspan="8" class="muted">—</td></tr></tbody></table>
+        <table><thead><tr><th>Vendor</th><th class="r" data-i18n>Binds</th><th class="r" data-i18n>Received / s</th><th class="r" data-i18n>Received</th><th class="r" data-i18n>End-to-end p95</th><th class="r" data-i18n>Misrouted</th><th class="r">Failover</th><th class="r">submit_sm_resp</th><th class="r" title="Stop one vendor during the test (binds dropped, port closed) to check failover; the others keep running" data-i18n-attr="title"><span data-i18n>Stop / start</span></th></tr></thead><tbody id="rtLiveV"><tr><td colspan="9" class="muted">—</td></tr></tbody></table>
       </div>
       <pre id="rtLog" class="rt-log"></pre>
     </div>
@@ -306,6 +309,7 @@
 </main>
 <script src="i18n.js"></script>
 <script src="web-api.js"></script>
+<script src="submit-err.js"></script>
 <script src="renderer.js"></script>
 <script src="load.js"></script>
 <script src="routing.js"></script>

@@ -239,6 +239,8 @@ const handlers = {
   'routing:vendorsStart': async spec => { try { return { ok: true, list: await routing.startVendors(spec || {}) }; } catch (e) { return { ok: false, error: e.message, key: e.key, p: e.p }; } },
   'routing:vendorDown': i => ({ ok: routing.vendorDown(Number(i)) }),
   'routing:vendorUp': i => ({ ok: routing.vendorUp(Number(i)) }),
+  'routing:vendorSubmitErr': a => ({ ok: routing.vendorSubmitErr(Number(a && a.i), a && a.e) }),
+  'mock:submitErr': e => { if (!mockProc) return { ok: false }; mockProc.send({ type: 'submitErr', submitErr: e || null }); if (state.mock.opts) state.mock.opts.submitErr = e || null; return { ok: true }; },
   'routing:vendorsStop': () => { try { routing.stopVendors(); return { ok: true }; } catch (e) { return { ok: false, error: e.message, key: e.key, p: e.p }; } },
   'load:kill': () => { if (loadProc) loadProc.kill(); return { ok: true }; },
   'mock:start': o => startMock(o || {}),
