@@ -123,6 +123,7 @@
     </tbody></table><table class="kv"><tbody>
       <tr><td>${esc(t('Server'))}</td><td>${esc(rep.cfg && rep.cfg.host)}:${esc(rep.cfg && rep.cfg.port)}${rep.cfg && rep.cfg.tls ? ' (TLS)' : ''}</td></tr>
       <tr><td>${esc(t('Sender → recipient'))}</td><td>${esc(test.src)} → ${esc(test.dst)}</td></tr>
+      ${test.schedule || test.validity ? `<tr><td>schedule_delivery_time / validity_period</td><td class="mono">${esc(test.schedule || '—')} / ${esc(test.validity || '—')}</td></tr>` : ''}
       <tr><td>${esc(t('Message / encoding'))}</td><td>${esc(test.text)} · ${esc(test.encoding || 'auto')}${T.partsPerMsg > 1 || T.multipart === 'payload' ? ' · ' + esc(t('{n} part(s), {how}', { n: T.partsPerMsg, how: { udh: 'UDH 8-bit', udh16: 'UDH 16-bit', sar: 'SAR', payload: 'message_payload' }[T.multipart] || '' })) : ''}${T.dataCoding != null ? ' · data_coding ' + T.dataCoding : ''}</td></tr>
       <tr><td>${esc(t('DLR / end-to-end'))}</td><td>${yn(test.dlr)} / ${yn(test.e2e)}</td></tr>
       ${rep.vendor ? `<tr><td>Vendor</td><td>port ${esc(rep.vendor.opts.port)} · DLR ${esc(rep.vendor.opts.dlrDelay)} ms · ${esc(t('failures'))} ${Math.round((rep.vendor.opts.failRate || 0) * 100)}%${rep.vendor.opts.maxTps ? ' · ' + esc(t('limit')) + ' ' + N(rep.vendor.opts.maxTps) : ''}${rep.vendor.opts.capacity ? ' · ' + esc(t('capacity')) + ' ' + N(rep.vendor.opts.capacity) : ''}${rep.vendor.opts.idReuse ? ' · ' + esc(t('message_id reused every {n}', { n: N(rep.vendor.opts.idReuse) })) : ''}</td></tr>` : ''}

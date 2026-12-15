@@ -397,7 +397,8 @@ class MockSmsc extends EventEmitter {
     const dstTon = body[p], dstNpi = body[p + 1]; p += 2;
     [s, p] = cstr(body, p); const dst = s;
     const esm = body[p]; p += 3;            // esm, protocol, priority
-    [, p] = cstr(body, p); [, p] = cstr(body, p); // schedule, validity
+    let sched, valid;
+    [sched, p] = cstr(body, p); [valid, p] = cstr(body, p); // schedule_delivery_time, validity_period
     const reg = body[p] & 0x03;
     const { dcs, sm, sar } = this._sm(body, p);
     const pt = this._partOf(esm, sm, sar);
@@ -412,7 +413,7 @@ class MockSmsc extends EventEmitter {
       }
     }
     // Keep a copy for the "Vendor messages" list: what arrived, from which account, in which encoding
-    this.msgs[this.msgHead] = { t: now, sid: c.sid || '', src, srcTon, dst, dstTon, esm, dcs, reg, id, sm: Buffer.from(sm) };
+    this.msgs[this.msgHead] = { t: now, sid: c.sid || '', src, srcTon, dst, dstTon, esm, dcs, reg, id, sm: Buffer.from(sm), sched: sched || '', valid: valid || '' };
     this.msgHead = (this.msgHead + 1) % KEEP; this.msgTotal++;
     this.encCount[dcs] = (this.encCount[dcs] || 0) + 1;
     if (reg) this._dlrCreate(c.sid || '', id, src, srcTon, srcNpi, dst, dstTon, dstNpi, now);
@@ -482,7 +483,7 @@ class MockSmsc extends EventEmitter {
       const m = this.msgs[(this.msgHead - k + KEEP) % KEEP]; if (!m) break;
       const d = decodeSm(m.dcs, m.esm, m.sm);
       const row = { t: m.t, sid: m.sid, src: m.src, srcTon: m.srcTon, dst: m.dst, dstTon: m.dstTon, dcs: m.dcs, enc: d.enc, encLabel: d.encLabel,
-        parts: d.parts, text: d.text, bytes: d.bytes, hex: d.hex, udh: !!d.udh, reg: m.reg, id: m.id };
+        parts: d.parts, text: d.text, bytes: d.bytes, hex: d.hex, udh: !!d.udh, reg: m.reg, id: m.id, sched: m.sched || '', valid: m.valid || '' };
       if (needle && ![row.src, row.dst, row.sid, row.id, row.text].some(v => String(v).toLowerCase().includes(needle))) continue;
       out.push(row);
     }

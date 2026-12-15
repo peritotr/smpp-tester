@@ -202,7 +202,9 @@ class SmppClient extends EventEmitter {
         esm_class: 0,
         priority_flag: Number(m.priority || 0),
       };
-      if (m.validity) base.validity_period = m.validity;
+      // SMPP 3.4 times as typed (absolute YYMMDDhhmmsstnnp or relative ...R); empty = not sent
+      if (String(m.schedule || '').trim()) base.schedule_delivery_time = String(m.schedule).trim();
+      if (String(m.validity || '').trim()) base.validity_period = String(m.validity).trim();
       const enc = a.enc;
       const single = enc === 'gsm7' ? 160 : 140;
       const multi = enc === 'gsm7' ? 153 : 134;

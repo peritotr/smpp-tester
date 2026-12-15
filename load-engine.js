@@ -224,6 +224,9 @@ class LoadEngine extends EventEmitter {
           dest_addr_ton: Number(t.dstTon || 1), dest_addr_npi: Number(t.dstNpi || 1), destination_addr: dst,
           registered_delivery: t.dlr ? 1 : 0, data_coding: a.dcs, esm_class: 0,
         };
+        // SMPP 3.4 times as typed; empty = not sent
+        if (String(t.schedule || '').trim()) params.schedule_delivery_time = String(t.schedule).trim();
+        if (String(t.validity || '').trim()) params.validity_period = String(t.validity).trim();
         let udh = null;
         if (mode === 'payload') { params.short_message = Buffer.alloc(0); params.message_payload = data; }
         else if (P.length === 1) params.short_message = data;

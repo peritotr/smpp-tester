@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const t = (s, p) => I18N.t(s, p);
 const tm = o => I18N.msg(o);
 const CONN_FIELDS = ['host','port','bindMode','tls','verifyCert','systemId','password','systemType','interfaceVersion','enquireLink','addrTon','addrNpi','addressRange','connectTimeout'];
-const MSG_FIELDS = ['src','srcTon','srcNpi','dst','dstTon','dstNpi','encoding','split','dlr','count','tps'];
+const MSG_FIELDS = ['src','srcTon','srcNpi','dst','dstTon','dstNpi','encoding','split','dlr','schedule','validity','count','tps'];
 const val = id => { const e = $(id); return e.type === 'checkbox' ? e.checked : e.value; };
 const setVal = (id, v) => { const e = $(id); if (v === undefined) return; if (e.type === 'checkbox') e.checked = !!v; else e.value = v; };
 const time = ts => new Date(ts).toLocaleTimeString(I18N.locale, { hour12: false }) + '.' + String(ts % 1000).padStart(3, '0');
@@ -317,3 +317,12 @@ loadForm(); updateTls(); refreshProfiles(); updateButtons(); updateCounter(); re
 $('hideEnq').style.visibility = 'hidden';
 $('bindMode').addEventListener('change', updateButtons);
 document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !$('send').disabled) $('send').click(); });
+
+// SMPP 3.4 time fields (schedule_delivery_time, validity_period): sent as typed; flag a value that does not look like
+// YYMMDDhhmmsstnnp (absolute, p = + or -) or YYMMDDhhmmss000R (relative). Free text on purpose, so a wrong value can be tested too.
+document.addEventListener('input', e => {
+  if (!e.target.classList || !e.target.classList.contains('smpptime')) return;
+  const v = e.target.value.trim(), ok = !v || /^\d{12}\d[0-4]\d[+-]$/.test(v) || /^\d{12}000R$/.test(v);
+  e.target.style.borderColor = ok ? '' : 'var(--warn, #c80)';
+  e.target.title = ok ? e.target.title.replace(/^⚠.*\n/, '') : (e.target.title.startsWith('⚠') ? e.target.title : '⚠ ' + t('Not the SMPP 3.4 format; it is sent as typed') + '\n' + e.target.title);
+});

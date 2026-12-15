@@ -252,6 +252,9 @@
     "{ok} of {n} DLR receiver sessions bound": "{n} DLR alıcı oturumundan {ok} tanesi bağlandı",
     "the test machine's CPU: its event loop was busy, so it could not send faster": "test makinesinin CPU'su: olay döngüsü meşguldü, daha hızlı gönderemedi",
     // ---- Long messages ----
+    "Not the SMPP 3.4 format; it is sent as typed": "SMPP 3.4 biçiminde değil; yazıldığı gibi gönderilir",
+    "schedule_delivery_time, SMPP 3.4 format: absolute YYMMDDhhmmsstnnp (e.g. 261215143000000+) or relative YYMMDDhhmmss000R (e.g. 000000001000000R = in 10 minutes). Empty = not sent.": "schedule_delivery_time, SMPP 3.4 biçimi: mutlak YYMMDDhhmmsstnnp (ör. 261215143000000+) veya göreli YYMMDDhhmmss000R (ör. 000000001000000R = 10 dakika sonra). Boş = gönderilmez.",
+    "validity_period, SMPP 3.4 format: absolute YYMMDDhhmmsstnnp or relative YYMMDDhhmmss000R (e.g. 000001000000000R = 1 day). Empty = not sent. Sent exactly as typed.": "validity_period, SMPP 3.4 biçimi: mutlak YYMMDDhhmmsstnnp veya göreli YYMMDDhhmmss000R (ör. 000001000000000R = 1 gün). Boş = gönderilmez. Yazıldığı gibi gönderilir.",
     "DLRs per message": "Mesaj başına DLR",
     "How a text longer than one SMS is sent: one submit_sm per part with a UDH or SAR TLVs, or one submit_sm with the whole text in message_payload (the platform splits it)": "Bir SMS'ten uzun metnin nasıl gönderileceği: her parça için UDH veya SAR TLV'li bir submit_sm, ya da tüm metin message_payload içinde tek submit_sm (platform böler)",
     "Long messages": "Uzun mesajlar",
