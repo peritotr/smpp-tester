@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.1
+
+- **validity_period and schedule_delivery_time** in the Single test, the Load test and the Routing test: free text in SMPP 3.4 format, absolute `YYMMDDhhmmsstnnp` (e.g. `261231235959000+`) or relative `YYMMDDhhmmss000R` (e.g. `000001000000000R` = 1 day). Sent exactly as typed, in every part of a long message; empty = not sent (as before). A value that does not look like SMPP 3.4 is marked but still sent, so a wrong value can be tested too
+- The vendor simulator shows both fields in *Vendor messages* (details and CSV export)
+
 ## 1.17.0
 
 - **Long messages in parts.** A text longer than one SMS is split into parts: GSM-7 160 septets in one part, 153 per part (an extension character such as € counts 2 and is never split); UCS-2 70 characters, 67 per part (a surrogate pair is never split). Each part is its own submit_sm with a UDH (8-bit reference `05 00 03`, the default, or 16-bit `06 08 04`), or with the SAR TLVs (0x020C / 0x020E / 0x020F). The reference goes up by one per message; all parts of a message go on the same session, in order. *message_payload* keeps the old behaviour: one submit_sm with the whole text and sm_length 0

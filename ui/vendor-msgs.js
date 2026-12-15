@@ -50,7 +50,7 @@
       if (!o) return main;
       return main + `<tr class="vdet"><td colspan="8">
         <div class="small">${esc(t('Sender TON {s} · recipient TON {d} · data_coding {dcs} · {b} bytes{udh} · DLR requested: {reg}', {
-          s: r.srcTon, d: r.dstTon, dcs: `${r.dcs} (0x${r.dcs.toString(16).padStart(2, '0')})`, b: r.bytes, udh: r.udh ? ' · UDH' : '', reg: r.reg ? t('yes') : t('no') }))}</div>
+          s: r.srcTon, d: r.dstTon, dcs: `${r.dcs} (0x${r.dcs.toString(16).padStart(2, '0')})`, b: r.bytes, udh: r.udh ? ' · UDH' : '', reg: r.reg ? t('yes') : t('no') }))}${r.sched || r.valid ? `<br>schedule_delivery_time: <span class="mono">${esc(r.sched || '—')}</span> · validity_period: <span class="mono">${esc(r.valid || '—')}</span>` : ''}</div>
         <div class="small muted" style="margin-top:4px">${esc(t('Raw short_message (hex)'))}</div><code>${esc(r.hex.replace(/(..)/g, '$1 ').trim())}</code></td></tr>`;
     }).join('');
   }
@@ -67,8 +67,8 @@
     if (!rows.length) return;
     const sep = I18N.lang === 'tr' ? ';' : ',';
     const cell = v => { const s = String(v ?? ''); return /[";\n,\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const lines = [['time', 'account', 'sender', 'sender_ton', 'recipient', 'recipient_ton', 'data_coding', 'encoding', 'part', 'text', 'message_id', 'bytes', 'hex'].join(sep),
-      ...rows.map(r => [new Date(r.t).toISOString(), r.sid, r.src, r.srcTon, r.dst, r.dstTon, r.dcs, r.encLabel, r.parts, r.text, r.id, r.bytes, r.hex].map(cell).join(sep))];
+    const lines = [['time', 'account', 'sender', 'sender_ton', 'recipient', 'recipient_ton', 'data_coding', 'encoding', 'part', 'text', 'message_id', 'bytes', 'hex', 'schedule_delivery_time', 'validity_period'].join(sep),
+      ...rows.map(r => [new Date(r.t).toISOString(), r.sid, r.src, r.srcTon, r.dst, r.dstTon, r.dcs, r.encLabel, r.parts, r.text, r.id, r.bytes, r.hex, r.sched, r.valid].map(cell).join(sep))];
     api.saveFile('﻿' + lines.join('\n'), `vendor-messages-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv`);
   };
 
