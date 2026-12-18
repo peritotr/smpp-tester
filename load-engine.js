@@ -80,6 +80,8 @@ class LoadEngine extends EventEmitter {
       ramp: Math.max(0, Number(t.ramp) || 0),
       respTimeout: Math.max(1, Number(t.respTimeout) || 10) * 1000,
       dlrWait: Math.max(0, Number(t.dlrWait ?? 10)) * 1000,
+      // Also end the DLR wait once no DLR has come for this long (0 = off). With it, a DLR wait of 0 means no fixed limit.
+      dlrIdle: Math.max(0, Number(t.dlrIdle) || 0) * 1000,
       retryThrottle: t.retryThrottle !== false,
       // After the test time, throttled messages are retried for this long at most (s); a platform that keeps
       // throttling would otherwise keep the test running for ever
@@ -98,7 +100,7 @@ class LoadEngine extends EventEmitter {
       // Worker thread number 1–8 (several engines in one test, see load-cluster.js): keeps end-to-end markers unique
       shardTag: Math.max(0, Math.min(9, Math.floor(Number(t.shardTag) || 0))),
       // Run as one of several engines: DLRs matched by the coordinator, raw histograms in each row, wait for "go" after binding
-      shard: !!t.shard,
+      shard: !!t.shard, waitGo: !!t.waitGo,
       // Extra receiver binds that only take DLRs; the sending binds are then transmitters
       rxSessions: Math.max(0, Math.min(32, Math.floor(Number(t.rxSessions) || 0))),
       // Per-message records (records.js): folder, test id, worker number, and where this engine's session numbers start
@@ -160,7 +162,8 @@ class LoadEngine extends EventEmitter {
       this.emit('phase', { phase: 'error', ...(e0 && e0.key ? msg(e0.key, e0.p) : e0 && e0.message ? { text: e0.message } : msg('No session could bind')) }); return;
     }
     // One of several engines: wait until every engine has bound, so they all start together
-    if (this.t.shard) {
+    // Routing test client (waitGo): likewise, every client binds before any of them sends
+    if (this.t.shard || this.t.waitGo) {
       this.emit('ready', { bound: this.sessions.length, failed: failed.length, reason: failed[0] });
       await new Promise(r => { this._go = r; });
       if (this.aborted) return;
@@ -616,11 +619,13 @@ class LoadEngine extends EventEmitter {
   _onDeliver(st, d) {
     // deliver_sm_resp as raw bytes
     const isDlr = (d.esm & 0x3c) === 0x04 || d.rid;
+    // The test is closing its records: leave this one unanswered, so the platform sends it again (to the next test)
+    // instead of getting a deliver_sm_resp for a DLR that would never reach the CSV
+    if (this.recClosing) { this.G.dlrNotAcked = (this.G.dlrNotAcked || 0) + 1; return; }
     const reject = isDlr && this.t.dlrRejectEvery && (this.dlrSeen = (this.dlrSeen || 0) + 1) % this.t.dlrRejectEvery === 0;
-    const r = Buffer.alloc(17); r.writeUInt32BE(17, 0); r.writeUInt32BE(0x80000005, 4); r.writeUInt32BE(reject ? this.t.dlrRejectStatus : 0, 8); r.writeUInt32BE(d.seq, 12);
-    this._queueRaw(st, r);
-    if (reject) { this.G.dlrRejected = (this.G.dlrRejected || 0) + 1; return; } // the vendor will send it again
-    if (!isDlr) { this.emit('log', msg('MO received from {from}', { from: d.src })); return; }
+    const ack = () => { const r = Buffer.alloc(17); r.writeUInt32BE(17, 0); r.writeUInt32BE(0x80000005, 4); r.writeUInt32BE(reject ? this.t.dlrRejectStatus : 0, 8); r.writeUInt32BE(d.seq, 12); this._queueRaw(st, r); };
+    if (reject) { ack(); this.G.dlrRejected = (this.G.dlrRejected || 0) + 1; return; } // the vendor will send it again
+    if (!isDlr) { ack(); this.emit('log', msg('MO received from {from}', { from: d.src })); return; }
     let id = d.rid, stat;
     const txt = d.sm.toString('latin1');
     const m1 = /stat:(\w+)/i.exec(txt); stat = m1 ? m1[1].toUpperCase() : (d.state === 2 ? 'DELIVRD' : 'STATE' + d.state);
@@ -630,6 +635,9 @@ class LoadEngine extends EventEmitter {
       const f = re => { const m = re.exec(txt); return m ? m[1] : ''; };
       this.rec.dlr([iso(epoch(now())), this.sid, this.t.sessionBase + st.i + 1, d.rid || '', textId, d.state ?? '', m1 ? m1[1].toUpperCase() : '', f(/err:(\S+)/i), f(/submit date:(\d+)/i), f(/done date:(\d+)/i), d.src || '', d.dst || '', d.seq]);
     }
+    // The CSV line is in the writer's buffer before the deliver_sm_resp goes out
+    ack();
+    this.lastDlrAt = now();
     this.G.dlr++; this.S.dlr++;
     this.G.dlrStats[stat] = (this.G.dlrStats[stat] || 0) + 1;
     stat === 'DELIVRD' ? this.G.dlrOk++ : this.G.dlrFail++;
@@ -707,7 +715,11 @@ class LoadEngine extends EventEmitter {
     const dlrIn = this.t.clientTag ? this.G.ok - this.pendingDlr.size : this.G.dlr;
     // One of several engines: the coordinator says when every DLR is in
     const dlrAllIn = !this.t.dlr || (this.t.shard ? this.remoteDone : dlrIn >= this.G.ok);
-    if (this.drainUntil && (t >= this.drainUntil || (row.inflight === 0 && dlrAllIn))) this._finish();
+    const idle = this.t.dlrIdle && this.t.dlr && t - Math.max(this.lastDlrAt || 0, this.sendEnd || 0) >= this.t.dlrIdle;
+    if (this.drainUntil && (t >= this.drainUntil || (row.inflight === 0 && dlrAllIn) || idle)) {
+      if (idle && !(row.inflight === 0 && dlrAllIn)) this._event('dlrIdle', 'No DLR for {s} s: the DLR wait ends', { s: this.t.dlrIdle / 1000 });
+      this._finish();
+    }
   }
 
   // Sending held back by the window: below the target while every session had `window` submit_sm waiting for a
@@ -748,7 +760,7 @@ class LoadEngine extends EventEmitter {
 
   _totals() {
     const end = this.sendEnd || now(), secs = (end - this.t0) / 1000;
-    const bound = this.sessions.filter(s => s.bound).length;
+    const bound = this.boundAtEnd ?? this.sessions.filter(s => s.bound).length;
     const rs = this.rampEnd && end - this.rampEnd.t >= 1000 ? (end - this.rampEnd.t) / 1000 : 0;
     return { ...this.G, bound, secs, avgTps: this.G.sent / Math.max(secs, 0.001), avgMsgTps: this.G.msgs / Math.max(secs, 0.001), partsPerMsg: this.partsPerMsg, multipart: this.multiMode, dataCoding: this.dcs,
       // Steady-state TPS: after the ramp-up (= avgTps without ramp-up); not for step tests
@@ -763,7 +775,7 @@ class LoadEngine extends EventEmitter {
     this.sendEnd = now();
     clearInterval(this.tick); this.tick = null;
     for (const st of this.sessions) this._flush(st);
-    this.drainUntil = now() + Math.max(this.t.respTimeout, this.t.dlr ? this.t.dlrWait : 0);
+    this.drainUntil = now() + Math.max(this.t.respTimeout, this.t.dlr ? (this.t.dlrIdle && !this.t.dlrWait ? 7 * 24 * 3600e3 : this.t.dlrWait) : 0);
     this.emit('phase', { phase: 'draining', ...msg(this.t.dlr ? 'Waiting for responses and DLRs…' : 'Waiting for responses…') });
   }
 
@@ -772,20 +784,27 @@ class LoadEngine extends EventEmitter {
     clearInterval(this.secTimer); this.secTimer = null;
     clearInterval(this.batchTimer); this.batchTimer = null; if (this.t.shard) this._sendBatch();
     try { this.loop.disable(); } catch {}
+    const open = [...(this.sessions || []), ...(this.rxList || [])];
+    this.boundAtEnd = (this.sessions || []).filter(s => s.bound).length;
+    this._closeAll();
+    // DLRs keep coming until the unbind is answered: they are still recorded (and only then acknowledged).
+    // Wait until every session is closed (at most 3 s) before the records are closed and the totals taken.
+    for (let i = 0; i < 30 && open.some(st => st.s && st.s.socket && !st.s.socket.destroyed); i++) await new Promise(r => setTimeout(r, 100));
+    this.recClosing = true;
+    if (this.t.shard) this._sendBatch();
     this.G.dlrUnmatched += this.earlyDlr.size; for (const k of this.earlyDlr.keys()) this._unmatched(k); this.earlyDlr.clear();
     const totals = this._totals();
     // Routing test: ids of DLRs nobody here sent, and of messages still waiting for a DLR, so the test can tell
     // whether a DLR went to the wrong client
     const ids = this.t.clientTag ? { unmatched: this.unmatchedIds, pending: [...this.pendingDlr.keys()].slice(0, 300000) } : undefined;
-    this._closeAll();
     // Per-message records: wait until everything is on disk
     let records;
     let failures;
     if (this.rec) { const rows = this.rec.rows; await this.rec.close(); if (this.perMsg) records = { dir: this.t.recordDir, run: this.t.recordRun, rows: { submits: rows.submits, dlrs: rows.dlrs } }; failures = { run: this.t.recordRun, rows: rows.failures }; this.rec = null; }
-    this.running = false; this.drainUntil = null; this.sendEnd = null; this.finishing = false;
+    this.running = false; this.drainUntil = null; this.sendEnd = null; this.finishing = false; this.recClosing = false; this.boundAtEnd = null;
     this._event('done', 'Test finished');
     this.emit('done', { totals, ids, records, failures, series: this.series, events: this.events, startedAt: this.startedAt, endedAt: Date.now(),
-      test: { ...this.t, respTimeout: this.t.respTimeout / 1000, dlrWait: this.t.dlrWait / 1000 } });
+      test: { ...this.t, respTimeout: this.t.respTimeout / 1000, dlrWait: this.t.dlrWait / 1000, dlrIdle: this.t.dlrIdle / 1000 } });
     this.emit('phase', { phase: 'done', ...msg('Done') });
   }
 
