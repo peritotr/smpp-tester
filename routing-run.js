@@ -157,6 +157,7 @@ class RoutingRun extends EventEmitter {
     this.running = true; this.stopping = false; this.events = []; this.t0 = 0;
     this.spec = spec;
     this.clients = C.map((c, i) => ({ i, tag: i + 1, def: c, name: c.name || 'Client ' + (i + 1), phase: 'idle', row: null, totals: null, done: null, proc: null }));
+    this.went = false;
     this.vSeries = []; this.outages = []; this.lastCells = null;
     this._phase('starting', 'Starting {v} vendors…', { v: V.length });
 
@@ -172,8 +173,8 @@ class RoutingRun extends EventEmitter {
     for (const v of unbound()) this._log('{name}: your platform has not bound to this vendor; the test starts anyway', { name: v.name });
     if (this.stopping) { this._finishAbort(); return; }
 
-    // Then all clients at once
-    this._phase('running', 'Sending');
+    // Then all clients: each binds, and traffic starts once every client is bound (or has failed to bind)
+    this._phase('binding', 'Binding the clients…');
     this.t0 = Date.now(); this.startedAt = this.t0;
     clearInterval(this.vtimer); this.vtimer = null;
     for (const c of this.clients) {
@@ -185,7 +186,7 @@ class RoutingRun extends EventEmitter {
         host: String(d.host).trim(), port: Number(d.port) || 2775, tls: !!d.tls, verifyCert: false, systemId: d.systemId || '', password: d.password || '',
         bindMode: d.bindMode || 'trx', systemType: d.systemType || '', connectTimeout: 10, enquireLink: 30,
       }, test: {
-        sessions: d.sessions, window: d.window, tps: d.tps, duration: spec.duration, ramp: spec.ramp, dlr: spec.dlr !== false, dlrWait: spec.dlrWait,
+        sessions: d.sessions, window: d.window, tps: d.tps, duration: spec.duration, ramp: spec.ramp, dlr: spec.dlr !== false, dlrWait: spec.dlrWait, dlrIdle: spec.dlrIdle || 0, waitGo: true,
         respTimeout: spec.respTimeout, retryThrottle: true, src: d.src || spec.src || 'TEST', srcTon: spec.srcTon ?? 5, srcNpi: spec.srcNpi ?? 0,
         dst: d.dst, dstTon: spec.dstTon ?? 1, dstNpi: spec.dstNpi ?? 1, text: spec.text || 'Routing test', encoding: spec.encoding || 'auto', multipart: spec.multipart || 'udh', schedule: spec.schedule || '', validity: spec.validity || '',
         e2e: true, clientTag: c.tag, record: spec.record !== false && !!this.recordDir, recordDir: this.recordDir || '',
@@ -195,10 +196,22 @@ class RoutingRun extends EventEmitter {
     this.timer = setInterval(() => this._second(), 1000);
   }
 
+  // Every client bound (or failed): all start sending together
+  _maybeGo() {
+    if (this.went || !this.clients.every(c => c.ready || c.error)) return;
+    this.went = true;
+    const ok = this.clients.filter(c => c.ready && !c.error);
+    this._log('{n} of {all} clients bound; traffic starts', { n: ok.length, all: this.clients.length });
+    this._phase('running', 'Sending');
+    this.t0 = Date.now(); this.startedAt = this.t0;
+    for (const c of ok) c.proc.post({ type: 'go' });
+  }
+
   _onClient(c, m) {
+    if (m.type === 'ready') { c.ready = true; this._log('{name}: {n} session(s) bound', { name: c.name, n: m.bound }); this._maybeGo(); return; }
     if (m.type === 'phase') {
       c.phase = m.phase;
-      if (m.phase === 'error') { c.error = m; this._log('{name}: {msg}', { name: c.name, msg: m.key ? err(m.key, m.p).message : m.text }); this._maybeDone(); }
+      if (m.phase === 'error') { c.error = m; this._log('{name}: {msg}', { name: c.name, msg: m.key ? err(m.key, m.p).message : m.text }); this._maybeGo(); this._maybeDone(); }
     } else if (m.type === 'tick') { c.row = m.row; c.totals = m.totals; }
     else if (m.type === 'log') this.emit('clog', { client: c.name, msg: m });
     else if (m.type === 'done') { c.done = m; c.totals = m.totals; c.phase = 'done'; this._maybeDone(); }

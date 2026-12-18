@@ -14,7 +14,7 @@ const send = require('./ipc-child')(async m => {
       if (test.recordDir && !test.recordRun) test.recordRun = runId(m.cfg && m.cfg.systemId);
       const n = workerCount(test);
       engine = n > 1 ? new LoadCluster(n) : new LoadEngine();
-      for (const ev of ['tick', 'log']) engine.on(ev, d => send({ type: ev, ...(typeof d === 'object' ? d : { text: d }) }));
+      for (const ev of ['tick', 'log', 'ready']) engine.on(ev, d => send({ type: ev, ...(typeof d === 'object' ? d : { text: d }) }));
       // "done" goes out after the result (the records summary may take a moment)
       engine.on('phase', d => { if (d.phase !== 'done') send({ type: 'phase', ...d }); });
       engine.on('done', async d => {
@@ -29,6 +29,7 @@ const send = require('./ipc-child')(async m => {
       });
       await engine.start(m.cfg, test);
     } else if (m.type === 'stop') engine && engine.stop();
+    else if (m.type === 'go') engine && engine.go && engine.go();
   } catch (e) { if (engine) engine.running = false; send({ type: 'phase', phase: 'error', text: e.message, key: e.key, p: e.p }); }
 });
 process.on('uncaughtException', e => send({ type: 'log', text: 'Error: ' + e.message }));

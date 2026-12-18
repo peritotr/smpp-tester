@@ -183,7 +183,8 @@
         <label title="Extra receiver binds that only take DLRs; the sending binds are then transmitters. 0 = DLRs come on the sending binds (transceiver)" data-i18n-attr="title"><span data-i18n>DLR receiver binds</span> <input id="lRxSessions" type="number" value="0" min="0" max="32"></label>
         <label title="Time to ramp up to the target TPS" data-i18n-attr="title"><span>Ramp-up (s)</span> <input id="lRamp" type="number" value="5" min="0"></label>
         <label title="A submit_sm without a response within this time counts as a timeout" data-i18n-attr="title"><span data-i18n>Response limit (s)</span> <input id="lRespTimeout" type="number" value="10" min="1"></label>
-        <label><span data-i18n>DLR wait (s)</span> <input id="lDlrWait" type="number" value="15" min="0"></label>
+        <label title="Longest wait for DLRs after sending ends. With a DLR idle limit set, 0 = no fixed limit." data-i18n-attr="title"><span data-i18n>DLR wait (s)</span> <input id="lDlrWait" type="number" value="15" min="0"></label>
+        <label title="End the DLR wait once no DLR has arrived for this many seconds (0 = off). Sessions stay bound until then." data-i18n-attr="title"><span data-i18n>DLR idle limit (s)</span> <input id="lDlrIdle" type="number" value="0" min="0"></label>
       </div>
       <div id="lWinHint" class="winhint muted"></div>
       <div class="opts">
@@ -278,7 +279,8 @@
         <label><span data-i18n>Test name</span> <input id="rtName" placeholder="(optional)" data-i18n-attr="placeholder" spellcheck="false"></label>
         <label><span data-i18n>Duration (s)</span> <input id="rtDuration" type="number" value="60" min="5"></label>
         <label><span>Ramp-up (s)</span> <input id="rtRamp" type="number" value="5" min="0"></label>
-        <label><span data-i18n>DLR wait (s)</span> <input id="rtDlrWait" type="number" value="15" min="0"></label>
+        <label title="Longest wait for DLRs after sending ends. With a DLR idle limit set, 0 = no fixed limit." data-i18n-attr="title"><span data-i18n>DLR wait (s)</span> <input id="rtDlrWait" type="number" value="15" min="0"></label>
+        <label title="End the DLR wait once no DLR has arrived for this many seconds (0 = off). Sessions stay bound until then." data-i18n-attr="title"><span data-i18n>DLR idle limit (s)</span> <input id="rtDlrIdle" type="number" value="0" min="0"></label>
         <label class="grow"><span data-i18n>Message</span> <input id="rtText" value="Routing test" spellcheck="false"></label>
         <label><span data-i18n>Encoding</span> <select id="rtEncoding"><option value="auto" data-i18n>Auto</option><option value="gsm7">GSM-7</option><option value="ucs2">UCS-2</option></select></label>
         <label title="How a text longer than one SMS is sent: one submit_sm per part with a UDH or SAR TLVs, or one submit_sm with the whole text in message_payload (the platform splits it)" data-i18n-attr="title"><span data-i18n>Long messages</span> <select id="rtMultipart"><option value="udh" data-i18n>UDH, 8-bit reference</option><option value="udh16" data-i18n>UDH, 16-bit reference</option><option value="sar" data-i18n>SAR TLVs</option><option value="payload" data-i18n>message_payload (one submit_sm)</option></select></label>

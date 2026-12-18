@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.2
+
+- **DLRs lost from the CSV at the end of a test.** When a test ended, the records were closed while the sessions were still being unbound, so a DLR arriving in that moment got its deliver_sm_resp but never reached the DLR CSV. Now the DLR line is put in the CSV writer before the deliver_sm_resp is sent, the records are closed only after every session has closed (unbind answered, at most 3 s), and a DLR that still arrives after that is left unanswered, so the platform sends it again instead of losing it. The totals are taken at the same moment, so they match the CSV
+- **DLR idle limit.** *DLR idle limit (s)* in the Load test and the Routing test ends the DLR wait once no DLR has arrived for that long; with it, a *DLR wait* of 0 means no fixed limit. The sessions stay bound until then. The report shows the setting, and the events say when the idle limit ended the wait
+- **Routing test: every client binds first.** The clients bind, and traffic starts on all of them together once every client is bound (or has failed to bind); the events log each client's binds and "N of M clients bound; traffic starts"
+
 ## 1.17.1
 
 - **validity_period and schedule_delivery_time** in the Single test, the Load test and the Routing test: free text in SMPP 3.4 format, absolute `YYMMDDhhmmsstnnp` (e.g. `261231235959000+`) or relative `YYMMDDhhmmss000R` (e.g. `000001000000000R` = 1 day). Sent exactly as typed, in every part of a long message; empty = not sent (as before). A value that does not look like SMPP 3.4 is marked but still sent, so a wrong value can be tested too

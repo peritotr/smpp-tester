@@ -286,3 +286,20 @@ test('routing test: long UCS-2 text in 3 parts, each vendor reassembles it and t
     assert.equal(v.multipart.parts, v.multipart.reassembled * 3);
   }
 });
+
+test('routing: every client binds before any traffic starts', async () => {
+  const rp = freePort(), va = freePort();
+  const router = miniRouter({ port: rp, routes: [{ prefix: '9053', to: `127.0.0.1:${va}:vendA:pw` }] });
+  const r = new RoutingRun(spawn);
+  const done = new Promise(res => r.on('done', res));
+  await r.start({ duration: 2, ramp: 0, dlr: true, dlrWait: 2, respTimeout: 3, text: 'Sync',
+    vendors: [{ name: 'A', port: va, systemId: 'vendA', password: 'pw', prefixes: '9053', dlrDelay: 50 }],
+    clients: [1, 2, 3, 4].map(i => ({ name: 'test-route-' + i, host: '127.0.0.1', port: rp, systemId: 'c' + i, sessions: 2, window: 20, tps: 40, dst: '9053XXXXXXXX' })) });
+  const rep = await done; router.close();
+  const ev = rep.events.map(e => e.key + ' ' + JSON.stringify(e.p));
+  const go = ev.findIndex(e => /clients bound; traffic starts/.test(e));
+  assert.ok(go >= 0, ev.join(' | '));
+  assert.ok(/"n":4,"all":4/.test(ev[go]));
+  assert.equal(ev.slice(0, go).filter(e => /session\(s\) bound/.test(e)).length, 4, 'all four bound first');
+  for (const c of rep.clients) assert.ok(c.totals.sent > 0);
+});
