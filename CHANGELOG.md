@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.3
+
+- **Late deliver_sm_resp.** *deliver_sm_resp delay (ms)* and *for %* in the Load test and the Routing test: the client answers DLRs that many ms late, to test whether the platform resends a DLR whose deliver_sm_resp did not come within its timeout. Only the first DLR for a message_id is answered late; a resend of it is answered at once. 0 (the default) answers at once as before
+- A resent DLR (same message_id again) is counted as *DLRs resent by the platform*, not as an unmatched DLR, and is written to the DLR CSV like every DLR. The report shows how many DLRs were answered late and how many were resent, per client in the routing report
+
 ## 1.17.2
 
 - **DLRs lost from the CSV at the end of a test.** When a test ended, the records were closed while the sessions were still being unbound, so a DLR arriving in that moment got its deliver_sm_resp but never reached the DLR CSV. Now the DLR line is put in the CSV writer before the deliver_sm_resp is sent, the records are closed only after every session has closed (unbind answered, at most 3 s), and a DLR that still arrives after that is left unanswered, so the platform sends it again instead of losing it. The totals are taken at the same moment, so they match the CSV

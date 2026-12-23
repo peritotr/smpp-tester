@@ -1,5 +1,5 @@
 // Load test view (uses $, val, setVal, esc, t, tm and CONN_FIELDS from renderer.js)
-const LOAD_FIELDS = ['lSrc','lSrcTon','lSrcNpi','lDst','lDstTon','lDstNpi','lText','lEncoding','lMultipart','lSchedule','lValidity','lSessions','lWindow','lGwWindow','lWorkers','lRxSessions','lTps','lMode','lAmount','lRamp','lRespTimeout','lDlrWait','lDlrIdle','lDlr','lRetry','lRetryBase','lRetryMax','lRetryTries','lReconnect','lRecMax','lRecTries','lE2e','lRecord','lName','lStepStart','lStepInc','lStepDur','cP95','cP99','cE2e','cErr','cLoss','cMinTps'];
+const LOAD_FIELDS = ['lSrc','lSrcTon','lSrcNpi','lDst','lDstTon','lDstNpi','lText','lEncoding','lMultipart','lSchedule','lValidity','lSessions','lWindow','lGwWindow','lWorkers','lRxSessions','lTps','lMode','lAmount','lRamp','lRespTimeout','lDlrWait','lDlrIdle','lDlrRespDelay','lDlrRespPct','lDlr','lRetry','lRetryBase','lRetryMax','lRetryTries','lReconnect','lRecMax','lRecTries','lE2e','lRecord','lName','lStepStart','lStepInc','lStepDur','cP95','cP99','cE2e','cErr','cLoss','cMinTps'];
 const fmt = n => n == null || isNaN(n) ? '—' : Math.round(n).toLocaleString(I18N.locale);
 const fms = n => n == null || isNaN(n) ? '—' : (n < 10 ? n.toFixed(1) : Math.round(n).toString());
 
@@ -70,7 +70,7 @@ $('lStart').onclick = async () => {
       errMaxPct: val('cErr') === '' ? null : Number(val('cErr')), lossMaxPct: e2eOn && val('cLoss') !== '' ? Number(val('cLoss')) : null,
       minTps: Number(val('cMinTps')) || Number(val('lTps')),
     },
-    ramp: val('lRamp'), respTimeout: val('lRespTimeout'), dlrWait: val('lDlrWait'), dlrIdle: Number(val('lDlrIdle')) || 0, dlr: val('lDlr'), retryThrottle: val('lRetry'), record: val('lRecord'),
+    ramp: val('lRamp'), respTimeout: val('lRespTimeout'), dlrWait: val('lDlrWait'), dlrIdle: Number(val('lDlrIdle')) || 0, dlrRespDelay: Number(val('lDlrRespDelay')) || 0, dlrRespDelayPct: val('lDlrRespPct') === '' ? 100 : Number(val('lDlrRespPct')), dlr: val('lDlr'), retryThrottle: val('lRetry'), record: val('lRecord'),
     retryBase: Number(val('lRetryBase')) || 200, retryMaxDelay: Number(val('lRetryMax')) || 5000, retryMaxAttempts: Number(val('lRetryTries')) || 0,
     reconnect: val('lReconnect'), reconnectMaxBackoff: Number(val('lRecMax')) || 30, reconnectMaxAttempts: Number(val('lRecTries')) || 0,
     src: val('lSrc'), srcTon: val('lSrcTon'), srcNpi: val('lSrcNpi'), dst: val('lDst'), dstTon: val('lDstTon'), dstNpi: val('lDstNpi'),
