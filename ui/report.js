@@ -104,6 +104,8 @@
       ${dlrRows.map(([k, v]) => `<tr><td>&nbsp;&nbsp;${esc(k)}</td><td class="n ${k === 'DELIVRD' ? 'ok' : 'err'}">${N(v)}</td></tr>`).join('')}
       <tr><td>${esc(t('DLR latency p50 / p95'))}</td><td class="n">${MS(D.p50)} / ${MS(D.p95)} ms</td></tr>
       ${T.dlrUnmatched ? `<tr><td>${esc(t('Unmatched DLRs'))}</td><td class="n warn">${N(T.dlrUnmatched)}</td></tr>` : ''}
+      ${test.dlrRespDelay ? `<tr><td>${esc(t('deliver_sm_resp delayed {ms} ms ({p}% of DLRs)', { ms: N(test.dlrRespDelay), p: test.dlrRespDelayPct ?? 100 }))}</td><td class="n">${N(T.dlrAckDelayed || 0)}${T.dlrAckLost ? ' · ' + esc(t('{n} not sent (session closed)', { n: N(T.dlrAckLost) })) : ''}</td></tr>
+      <tr><td>${esc(t('DLRs resent by the platform (same message_id again)'))}</td><td class="n ${T.dlrRepeat ? 'warn' : ''}">${N(T.dlrRepeat || 0)}</td></tr>` : ''}
       ${ve ? `<tr><td>${esc(t('Reached vendor'))}</td><td class="n">${N(ve.n)}</td></tr><tr><td>${esc(t('End-to-end p50 / p95 / p99'))}</td><td class="n">${MS(ve.total && ve.total.p50)} / ${MS(ve.total && ve.total.p95)} / ${MS(ve.total && ve.total.p99)} ms</td></tr>` : ''}
     </tbody></table></section>
     <section><h2>${esc(t('Events'))}</h2><table><tbody>

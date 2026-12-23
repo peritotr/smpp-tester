@@ -110,7 +110,7 @@ window.RoutingReport = function (rep, h) {
       <th class="n">${esc(t('Target TPS'))}</th><th class="n">${esc(t('Average after ramp-up'))}</th><th class="n">p50 / p95 ms</th><th class="n">Throttle</th><th class="n">${esc(t('Errors'))}</th><th class="n">DLR</th><th class="n">${esc(t('Unmatched DLRs'))}</th></tr></thead><tbody>
       ${C.map(c => { const ct = c.totals || {}, l = ct.lat || {}; return `<tr><td>${esc(c.name)}</td><td class="mono">${esc(c.systemId || '—')} @ ${esc(c.host)}:${esc(c.port)}</td><td class="mono">${esc(c.dst)}</td>
         <td class="n">${c.sessions} × ${c.window}</td><td class="n">${N(c.tps)}</td><td class="n">${N(ct.steadyTps ?? ct.avgTps)}</td><td class="n">${MS(l.p50)} / ${MS(l.p95)}</td>
-        <td class="n ${ct.throttled ? 'warn' : ''}">${N(ct.throttled)}</td><td class="n ${ct.err ? 'err' : ''}">${N(ct.err)}</td><td class="n">${N(ct.dlr)}</td><td class="n ${ct.dlrUnmatched ? 'warn' : ''}">${N(ct.dlrUnmatched)}</td></tr>`; }).join('')}
+        <td class="n ${ct.throttled ? 'warn' : ''}">${N(ct.throttled)}</td><td class="n ${ct.err ? 'err' : ''}">${N(ct.err)}</td><td class="n">${N(ct.dlr)}${ct.dlrAckDelayed || ct.dlrRepeat ? `<br><span class="muted small">${esc(t('{a} answered late, {r} resent', { a: N(ct.dlrAckDelayed || 0), r: N(ct.dlrRepeat || 0) }))}</span>` : ''}</td><td class="n ${ct.dlrUnmatched ? 'warn' : ''}">${N(ct.dlrUnmatched)}</td></tr>`; }).join('')}
       </tbody></table></div></section>`;
     // Per-message records, one block per client
     if (window.RecordsUI) for (const c of C) if (c.totals) html += RecordsUI.failures(c.totals, t('Failed submits: {name} ({sid})', { name: c.name, sid: c.systemId || '—' }), h);

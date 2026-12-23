@@ -29,7 +29,7 @@ function workerCount(test) {
 // Split n into k parts as evenly as possible
 const split = (n, k) => Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
 
-const SUM_G = ['sent', 'msgs', 'ok', 'err', 'timeouts', 'throttled', 'retries', 'dlr', 'dlrOk', 'dlrFail', 'windowFullMs', 'dlrRejected', 'retryDropped', 'sessionClosed', 'lateResp', 'disconnects', 'reconnects'];
+const SUM_G = ['sent', 'msgs', 'ok', 'err', 'timeouts', 'throttled', 'retries', 'dlr', 'dlrOk', 'dlrFail', 'windowFullMs', 'dlrRejected', 'retryDropped', 'sessionClosed', 'lateResp', 'disconnects', 'reconnects', 'dlrRepeat', 'dlrAckDelayed', 'dlrAckLost', 'dlrNotAcked'];
 const SUM_ROW = ['target', 'bound', 'toTps', 'sentTps', 'msgTps', 'okTps', 'errTps', 'thrTps', 'dlrTps', 'inflight', 'bp'];
 
 class LoadCluster extends EventEmitter {

@@ -91,6 +91,9 @@ class LoadEngine extends EventEmitter {
       dlr: !!t.dlr,
       // Test option: answer every Nth DLR with an error (e.g. 0x14 ESME_RMSGQFUL), like a gateway under pressure
       dlrRejectEvery: Math.max(0, Math.floor(Number(t.dlrRejectEvery) || 0)),
+      // Answer DLRs late, to test the platform resending a DLR whose deliver_sm_resp did not come in time:
+      // deliver_sm_resp after dlrRespDelay ms for dlrRespDelayPct % of DLRs (the first time a message_id comes; a resend is answered at once)
+      dlrRespDelay: Math.max(0, Number(t.dlrRespDelay) || 0), dlrRespDelayPct: t.dlrRespDelayPct == null || t.dlrRespDelayPct === '' ? 100 : Math.max(0, Math.min(100, Number(t.dlrRespDelayPct) || 0)),
       dlrRejectStatus: Number(t.dlrRejectStatus ?? 0x14) >>> 0,
       e2e: !!t.e2e,
       // Per-session window allowed by the gateway account (0 = not given); used in the window advice
@@ -140,7 +143,7 @@ class LoadEngine extends EventEmitter {
     this.batch = { sub: [], dlr: [] }; this.remoteDone = false;
     this.loop = monitorEventLoopDelay({ resolution: 10 }); this.loop.enable(); this.elu = performance.eventLoopUtilization();
     this.loopAll = { p99Max: 0, eluSum: 0, eluN: 0, eluMax: 0, busySecs: 0 };
-    this.pendingDlr = new Map(); this.earlyDlr = new Map();
+    this.pendingDlr = new Map(); this.earlyDlr = new Map(); this.dlrSeenIds = this.t.dlrRespDelay ? new Map() : null;
     this.retryQ = new DueHeap(); this.rateFactor = 1;
     this.series = [];
 
@@ -636,9 +639,19 @@ class LoadEngine extends EventEmitter {
       this.rec.dlr([iso(epoch(now())), this.sid, this.t.sessionBase + st.i + 1, d.rid || '', textId, d.state ?? '', m1 ? m1[1].toUpperCase() : '', f(/err:(\S+)/i), f(/submit date:(\d+)/i), f(/done date:(\d+)/i), d.src || '', d.dst || '', d.seq]);
     }
     // The CSV line is in the writer's buffer before the deliver_sm_resp goes out
-    ack();
+    const seen = this.dlrSeenIds, again = !!(seen && id && seen.has(id));
+    if (seen && id) { seen.set(id, (seen.get(id) || 0) + 1); if (seen.size > 3000000) seen.delete(seen.keys().next().value); }
+    if (again) this.G.dlrRepeat = (this.G.dlrRepeat || 0) + 1;
+    if (this.t.dlrRespDelay && !again && (this.t.dlrRespDelayPct >= 100 || Math.random() * 100 < this.t.dlrRespDelayPct)) {
+      this.G.dlrAckDelayed = (this.G.dlrAckDelayed || 0) + 1;
+      const s0 = st.s;
+      // Late answer on the same connection; if it has closed by then, the DLR stays unanswered (the platform resends it)
+      setTimeout(() => { if (st.s === s0 && st.bound) ack(); else this.G.dlrAckLost = (this.G.dlrAckLost || 0) + 1; }, this.t.dlrRespDelay);
+    } else ack();
     this.lastDlrAt = now();
     this.G.dlr++; this.S.dlr++;
+    // A resent DLR whose message was already matched: counted above, not as unmatched
+    if (again) return;
     this.G.dlrStats[stat] = (this.G.dlrStats[stat] || 0) + 1;
     stat === 'DELIVRD' ? this.G.dlrOk++ : this.G.dlrFail++;
     if (this.t.shard) { if (id) this.batch.dlr.push(id, epoch(now())); else this.G.dlrUnmatched++; return; }
